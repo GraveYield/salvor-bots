@@ -683,7 +683,7 @@ v1.1 promised "≤ 10 minutes" without bounding degraded modes. v1.2 separates *
 | Store unavailable | Classification suspended (§13.3: no state without persistence); claim-evidence observation continues read-only with out-of-band claim alerts (§12.8) — **unbounded for classification, visible immediately** | Store-unavailable OOB alert ≤ 1 run after detection |
 | Alert channel down | Delivery delayed | Delivery-failure alert + fallback channel + OOB path |
 
-**Budget-exceeded alarm:** every authoritative transition records `detection_latency_seconds` (transition time minus the claim-record slot-time proxy). Exceeding the nominal budget ⇒ `latency-budget-exceeded` warning alert (D6-A-8.1). This is an observability alarm, not an SLA claim.
+**Budget-exceeded alarm:** every authoritative claim transition records `detection_latency_seconds` (transition time minus the source-verified on-chain `claimed_at_ts`, under the §12.9 clock and unknown-timestamp rules — the v1.2 slot-time proxy is replaced). Exceeding the nominal budget ⇒ `latency-budget-exceeded` warning alert naming the specific interval (D6-A-8.1, D6-A-13.10). This is an observability alarm, not an SLA claim.
 
 ### 12.2 Retry policy and backoff
 
