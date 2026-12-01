@@ -1,12 +1,14 @@
 # D6 Owner Decision Record — Approved Defaults and Storage Architecture
 
-**Document ID:** GY-D6-ODR-001 **v1.0**
+**Document ID:** GY-D6-ODR-001 **v1.1**
 **Status:** OWNER DECISIONS RECORDED — active record. Documentation only.
 **Date:** 2026-12-01 (UTC+8)
 **Approved baseline:** GY-D6-SPEC-002 v1.11-draft (merged via PR #10, commit `f277721f0efeeebb488875cc0a67c58b90789143` on `main`), §20 register D6-OD-1…D6-OD-33
 **Companion specification:** GY-D6-SPEC-002 v1.12-draft (`docs/specs/D6_Implementation_Specification_v1_12_draft.md`) — the revision that carries these decisions into the specification (§4.12, §20.1, §20.2, §13.1, §13.4)
 **Related:** DR-003 (GY-M1-OWNER-DECISIONS-001); D5 independent-revalidation design (operational acceptance **pending** — §6 below)
 **Revision note (pre-merge, same PR):** §4's OD-33 exception wording corrected per independent review of PR #11 — the correction restates the conditional, owner-recorded-only exception process already defined in the approved OD-33 default; **no decision or approved value changed.**
+
+**Revision note (v1.1, PR #12 documentation commit):** §9 added — the owner's explicit authorization accepting the existing commit attribution of the seven D6-0 commits in pull request GraveYield/salvor-bots#12, including their unsigned status and the absence of GitHub identity linkage. **No approved default (D6-OD-1 … D6-OD-33), no approved value, and no safeguard in §§1–8 is changed by this revision.**
 
 This is the **canonical, standalone record of the GraveYield Protocol owner's D6 decisions**. It is the single source of truth for owner-decision status. The v1.12 specification's §20 register is the normative specification surface and must be kept consistent with this record; any future change to an owner decision is made by a new revision of both documents, never by silently editing an approved default or a historical specification version (v1.0-draft … v1.11-draft remain preserved unchanged).
 
@@ -157,4 +159,46 @@ D6 remains a read-only monitoring/watchlist workstream. Nothing in these decisio
 - Historical specification versions (v1.0-draft … v1.11-draft) are preserved unchanged.
 - New owner decisions or changes to approved defaults go into a new revision of this record (GY-D6-ODR-001 v1.x) and a new specification revision, with the change visible.
 
-*End of owner decision record GY-D6-ODR-001 v1.0.*
+## 9. Owner decision — commit attribution of the D6-0 commits in PR #12 (added v1.1)
+
+**Entry reference:** GY-D6-ODR-001 v1.1 §9 (D6-0 commit-attribution authorization). This entry is recorded under the §8 maintenance rules as a new owner decision in a new revision of this record. It does **not** add to, amend, reinterpret, or restate any entry of the D6-OD-1 … D6-OD-33 register in §1, and §§1–8 remain authoritative exactly as written.
+
+**Date recorded:** 2026-12-01 (UTC+8)
+**Applies to:** the seven existing commits of pull request GraveYield/salvor-bots#12 ("D6-0: Add configuration and verifiable inventory contract") — head `ae3fd8b39f027abc912fddc6a72a82424eee4dc0`, base `1436df9a9a41f892abeba9960d643bd1e80c9891` — exactly as listed in §9.2, in the state in which they exist at that head. Nothing else.
+
+### 9.1 The owner's authorization (verbatim)
+
+> «I authorize the existing seven commits in PR #12 to remain as they are. The engineering work was performed by my authorized agent on my behalf. I rely on that agent to carry out repository implementation and Git operations.
+>
+> I accept the existing recorded identities — "Z User" and "GraveYield Engineering" — as the identities used for this agent-generated work.
+>
+> I acknowledge that the commits are unsigned and that GitHub does not link their author or committer metadata to verified GitHub accounts. My authorization records acceptance of the existing commit attribution for this work. It does not claim cryptographic signing, GitHub identity verification, or independent proof of who operated the agent.»
+
+### 9.2 Commits covered — exact SHAs, recorded identities, and provenance limitations
+
+| # | Commit SHA | Recorded author and committer | Signed | GitHub-linked |
+| --- | --- | --- | --- | --- |
+| 1 | `2be3049749c607d791987a90a373609ce76531b8` | Z User `<z@container>` | No — unsigned | No |
+| 2 | `2116259a69b0a179981782692795628409426505` | Z User `<z@container>` | No — unsigned | No |
+| 3 | `c013021030e227a0395d8f772b90cab57d1a2a16` | Z User `<z@container>` | No — unsigned | No |
+| 4 | `4528da616a4990cceef09bb4177353dee3492afd` | Z User `<z@container>` | No — unsigned | No |
+| 5 | `42c5e8f63c877e8a5e2c52cb3d9d89029dd8bb8a` | GraveYield Engineering `<engineering@graveyield.invalid>` | No — unsigned | No |
+| 6 | `515b141ce5c17807471452e655e822f6a0cb6df0` | GraveYield Engineering `<engineering@graveyield.invalid>` | No — unsigned | No |
+| 7 | `ae3fd8b39f027abc912fddc6a72a82424eee4dc0` | GraveYield Engineering `<engineering@graveyield.invalid>` | No — unsigned | No |
+
+Recorded provenance limitation, accepted by this decision: all seven commits are **unsigned**, and GitHub does not link their author or committer metadata to verified GitHub accounts.
+
+### 9.3 What this decision records — and what it does not claim
+
+1. This decision **records acceptance** of the existing commit attribution for the seven commits in §9.2, performed by the owner's authorized agent on the owner's behalf, under the recorded identities "Z User" and "GraveYield Engineering".
+2. This decision **does not claim** cryptographic signing, GitHub identity verification, or independent proof of who operated the agent. It is an owner authorization and an acceptance of the recorded provenance limitations — it is **not** a claim that the commit identities have been independently verified.
+3. Nothing in this entry strengthens, weakens, or reinterprets the authorization requirements of the D6-0 owner-commit verification loader, D6-OD-14 (approver allowlist: owner accounts only, engineering excluded), or any other approved default; all fail-closed verification requirements are untouched.
+
+### 9.4 Scope limits — not a blanket authorization
+
+1. This decision applies **only** to the seven commits listed in §9.2, as they exist at PR #12 head `ae3fd8b39f027abc912fddc6a72a82424eee4dc0`. It is **not** a blanket authorization for future commits, for additional commits added to PR #12, for amended, rewritten, or rebased versions of these commits, or for commits in any other repository. Any such commit requires its own explicit owner decision.
+2. This decision does **not** authorize merging PR #12, deploying anything, or activating `GY_CLAIMS_ACTIONABILITY_GATE`. D5 operational acceptance remains **pending** (§6); the D6 actionability gate remains off; the §7 boundaries are unchanged.
+3. This decision does not supply any of the outstanding owner inputs in §5, and does not create, select, or approve inventory content, wallet addresses, approver-allowlist entries, provider details, or infrastructure decisions.
+4. Per the §8 maintenance rules, this entry was added in a visible new revision (GY-D6-ODR-001 v1.1) without modifying §§1–8; historical specification versions (v1.0-draft … v1.11-draft) remain preserved unchanged.
+
+*End of owner decision record GY-D6-ODR-001 v1.1.*
