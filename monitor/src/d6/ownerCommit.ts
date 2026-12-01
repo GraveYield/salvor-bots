@@ -77,7 +77,11 @@ export interface D6ApprovingReview {
    * such a review can never authorize a specific blob. The loader accepts
    * an owner review only when this EXACTLY matches the inventory-
    * introducing commit SHA; an approval made against an earlier commit
-   * does not authorize later, different inventory content.
+   * does not authorize later, different inventory content. Sources
+   * return ONLY the reviewer's latest EFFECTIVE decision (an approval
+   * superseded by that reviewer's later CHANGES_REQUESTED or DISMISSED
+   * review is not an approval); this interface shape therefore cannot
+   * carry a stale, overridden approval.
    */
   commitSha: string | null;
 }
@@ -109,7 +113,8 @@ export interface D6OwnerCommitSource {
 
 export class VerificationUnavailableError extends Error {
   constructor(cause: unknown) {
-    super("commit verification source unavailable");
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    super(`commit verification source unavailable (${detail})`);
     this.cause = cause;
   }
 }
@@ -138,16 +143,36 @@ export function createGitHubOwnerCommitSource(options: {
   if (options.token !== undefined && options.token !== "")
     headers.Authorization = `Bearer ${options.token}`;
 
-  async function getJson<T>(path: string): Promise<T> {
+  async function getJsonWithRes<T>(
+    urlOrPath: string,
+  ): Promise<{ data: T; linkHeader: string | null }> {
+    // Accepts either a path (joined onto the API base) or an absolute URL
+    // (used when following GitHub pagination `Link` headers, which point
+    // back at the API host).
+    const url = /^https?:\/\//.test(urlOrPath) ? urlOrPath : `${api}${urlOrPath}`;
     let res: Response;
     try {
-      res = await doFetch(`${api}${path}`, { headers });
+      res = await doFetch(url, { headers });
     } catch (err) {
       throw new VerificationUnavailableError(err);
     }
     if (!res.ok)
-      throw new VerificationUnavailableError(new Error(`GET ${path} -> HTTP ${res.status}`));
-    return (await res.json()) as T;
+      throw new VerificationUnavailableError(new Error(`GET ${urlOrPath} -> HTTP ${res.status}`));
+    const linkHeader = res.headers.get("link");
+    const data = (await res.json()) as T;
+    return { data, linkHeader };
+  }
+
+  async function getJson<T>(path: string): Promise<T> {
+    const { data } = await getJsonWithRes<T>(path);
+    return data;
+  }
+
+  /** Extract the `rel="next"` target from a GitHub `Link` header. */
+  function nextPageUrl(linkHeader: string | null): string | null {
+    if (linkHeader === null) return null;
+    const m = /<([^>]+)>;\s*rel="next"/.exec(linkHeader);
+    return m === null ? null : (m[1] as string);
   }
 
   return {
@@ -168,20 +193,57 @@ export function createGitHubOwnerCommitSource(options: {
       const summary = commits[0];
       if (summary === undefined) return null;
       const sha = summary.sha as string;
-      const detail = await getJson<Record<string, unknown>>(
+      // The commit-detail endpoint returns at most 300 changed files per
+      // page, with `Link` header pagination up to 3,000 files. FAIL CLOSED
+      // ON COMPLETENESS: every page is followed; if a page arrives at the
+      // documented 300-file cap WITHOUT a next link (header missing or
+      // stripped), completeness cannot be established and verification
+      // aborts rather than validating a truncated list. Otherwise a
+      // missing `files` field yields `files: []` and the loader fails
+      // closed on the empty list — never an assumed-complete list.
+      const detail = await getJsonWithRes<Record<string, unknown>>(
         `/repos/${options.repo}/commits/${sha}`,
       );
-      const commit = detail.commit as Record<string, unknown>;
-      const author = detail.author as Record<string, unknown> | null;
-      const committer = detail.committer as Record<string, unknown> | null;
+      const commit = detail.data.commit as Record<string, unknown>;
+      const author = detail.data.author as Record<string, unknown> | null;
+      const committer = detail.data.committer as Record<string, unknown> | null;
       const verification = (commit.verification ?? {}) as Record<string, unknown>;
-      const rawFiles = detail.files;
-      const files = Array.isArray(rawFiles)
-        ? (rawFiles as Array<{ filename: string; status: string }>).map((f) => ({
-            filename: f.filename,
-            status: f.status,
-          }))
-        : [];
+      const files: Array<{ filename: string; status: string }> = [];
+      let page: Record<string, unknown> = detail.data;
+      let link: string | null = detail.linkHeader;
+      let pages = 0;
+      for (;;) {
+        pages++;
+        if (pages > 50) {
+          throw new VerificationUnavailableError(
+            new Error(
+              "commit detail pagination exceeded 50 pages — changed-file list completeness cannot be established; fail closed",
+            ),
+          );
+        }
+        const pageFiles = page.files;
+        if (Array.isArray(pageFiles)) {
+          for (const f of pageFiles as Array<{ filename: string; status: string }>) {
+            files.push({ filename: f.filename, status: f.status });
+          }
+        }
+        const atPageCap = Array.isArray(pageFiles) && pageFiles.length >= 300;
+        const next = nextPageUrl(link);
+        if (next !== null) {
+          const nextPage = await getJsonWithRes<Record<string, unknown>>(next);
+          page = nextPage.data;
+          link = nextPage.linkHeader;
+          continue;
+        }
+        if (atPageCap) {
+          throw new VerificationUnavailableError(
+            new Error(
+              "commit detail returned a full 300-file page with no pagination link — changed-file list completeness cannot be established; fail closed",
+            ),
+          );
+        }
+        break;
+      }
       return {
         sha,
         authorLogin: (author?.login as string | undefined) ?? null,
@@ -203,6 +265,16 @@ export function createGitHubOwnerCommitSource(options: {
       // is what the loader requires to equal the inventory-introducing
       // commit. An approval of an earlier commit is returned with that
       // earlier SHA and cannot authorize newer content.
+      //
+      // LATEST EFFECTIVE DECISION: GitHub review history is a sequence
+      // per reviewer. An approval is superseded by that same reviewer's
+      // later CHANGES_REQUESTED or DISMISSED review; COMMENTED does not
+      // change the effective decision. For each reviewer, the latest
+      // decision-bearing review (ordered by submitted_at, tie-broken by
+      // id — never by assuming API ordering) must be APPROVED; a stale
+      // approval followed by a change request is NOT an approval. Only
+      // such effective approvals are returned here.
+      const DECISION_STATES = new Set(["APPROVED", "CHANGES_REQUESTED", "DISMISSED"]);
       const pulls = await getJson<Array<Record<string, unknown>>>(
         `/repos/${options.repo}/commits/${commitSha}/pulls`,
       );
@@ -211,13 +283,41 @@ export function createGitHubOwnerCommitSource(options: {
         const reviews = await getJson<Array<Record<string, unknown>>>(
           `/repos/${options.repo}/pulls/${pr.number as number}/reviews`,
         );
+        interface LatestReview {
+          state: string;
+          commitId: string | null;
+          login: string;
+          submittedAt: string;
+          id: number;
+        }
+        const latest = new Map<string, LatestReview>();
         for (const r of reviews) {
-          if (r.state === "APPROVED") {
-            out.push({
-              login: (r.user as Record<string, unknown>).login as string,
-              state: "APPROVED",
-              commitSha: (r.commit_id as string | null | undefined) ?? null,
+          const state = r.state as string;
+          if (!DECISION_STATES.has(state)) continue;
+          const login = (r.user as Record<string, unknown> | null | undefined)?.login as
+            string | undefined;
+          if (login === undefined) continue;
+          const key = login.toLowerCase();
+          const submittedAt = (r.submitted_at as string | undefined) ?? "";
+          const id = typeof r.id === "number" ? r.id : 0;
+          const prev = latest.get(key);
+          if (
+            prev === undefined ||
+            submittedAt > prev.submittedAt ||
+            (submittedAt === prev.submittedAt && id > prev.id)
+          ) {
+            latest.set(key, {
+              state,
+              commitId: (r.commit_id as string | null | undefined) ?? null,
+              login,
+              submittedAt,
+              id,
             });
+          }
+        }
+        for (const v of latest.values()) {
+          if (v.state === "APPROVED") {
+            out.push({ login: v.login, state: "APPROVED", commitSha: v.commitId });
           }
         }
       }

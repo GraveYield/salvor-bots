@@ -690,8 +690,10 @@ interface RecordedRequest {
   url: string;
 }
 
-/** Sequential scripted responses for the adapter's GETs. */
-function mockFetch(script: Array<{ status: number; body: unknown }>): {
+/** Sequential scripted responses for the adapter's GETs (optional extra headers, e.g. `Link` pagination). */
+function mockFetch(
+  script: Array<{ status: number; body: unknown; headers?: Record<string, string> }>,
+): {
   fetchImpl: typeof fetch;
   requests: RecordedRequest[];
 } {
@@ -703,7 +705,7 @@ function mockFetch(script: Array<{ status: number; body: unknown }>): {
     if (next === undefined) return new Response("script exhausted", { status: 500 });
     return new Response(next.status === 200 ? JSON.stringify(next.body) : "error", {
       status: next.status,
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...(next.headers ?? {}) },
     });
   }) as typeof fetch;
   return { fetchImpl, requests };
@@ -901,5 +903,241 @@ describe("GitHub REST adapter — review commit_id binding (regression for the a
     assert.equal(result.status, "approved");
     if (result.status !== "approved") return;
     assert.equal(result.record.approverLogin, OWNER);
+  });
+});
+
+describe("GitHub REST adapter — changed-file pagination (fail-closed completeness)", () => {
+  // GitHub returns at most 300 changed files per page on the commit-detail
+  // endpoint (up to 3,000 total), with `Link` header pagination. A commit
+  // whose FIRST page is entirely in-scope can hide an out-of-scope file on
+  // a later page — the loader must see the COMPLETE list or fail closed.
+
+  function page300InScope(): Array<{ filename: string; status: string }> {
+    return Array.from({ length: 300 }, (_, i) => ({
+      filename: `config/d6/generated-${i}.json`,
+      status: "modified",
+    }));
+  }
+
+  const LINK_NEXT =
+    '<https://api.github.com/repos/GraveYield/salvor-bots/commits/introducing-sha?page=2>; rel="next", <https://api.github.com/repos/GraveYield/salvor-bots/commits/introducing-sha?page=2>; rel="last"';
+
+  test("an out-of-scope file on a SECOND page is followed and rejects the commit", async () => {
+    const { fetchImpl } = mockFetch([
+      { status: 200, body: LIST_BODY },
+      { status: 200, body: detailBody({ files: page300InScope() }), headers: { Link: LINK_NEXT } },
+      {
+        status: 200,
+        body: detailBody({
+          files: [{ filename: "docs/leaked-out-of-scope.md", status: "added" }],
+        }),
+      },
+    ]);
+    const source = createGitHubOwnerCommitSource({
+      repo: "GraveYield/salvor-bots",
+      fetchImpl,
+      decisionRecordPaths: [],
+    });
+    const info = await source.getIntroducingCommit("config/d6/salvor-inventory.v1.json");
+    assert.ok(info !== null);
+    // The adapter followed the Link header: 300 + 1 files, the out-of-scope
+    // one included.
+    assert.equal(info.files.length, 301);
+    const { config, text } = configWith();
+    const result = await verify({
+      config,
+      text,
+      source: {
+        getIntroducingCommit: async () => ({ ...info }),
+        getApprovingReviews: async () => [],
+        resolveDecisionRecord: async () => ({ exists: true, text: "inventory version 1" }),
+      },
+    });
+    assert.ok(result.status === "rejected" && result.reasonCode === "touches-outside-config-d6");
+    assert.ok(result.message.includes("docs/leaked-out-of-scope.md"));
+  });
+
+  test("all pages followed and entirely in-scope ⇒ verification proceeds", async () => {
+    const { fetchImpl, requests } = mockFetch([
+      { status: 200, body: LIST_BODY },
+      { status: 200, body: detailBody({ files: page300InScope() }), headers: { Link: LINK_NEXT } },
+      {
+        status: 200,
+        body: detailBody({ files: [{ filename: "config/d6/more.json", status: "added" }] }),
+      },
+    ]);
+    const source = createGitHubOwnerCommitSource({
+      repo: "GraveYield/salvor-bots",
+      fetchImpl,
+      decisionRecordPaths: [],
+    });
+    const info = await source.getIntroducingCommit("config/d6/salvor-inventory.v1.json");
+    assert.ok(info !== null);
+    assert.equal(info.files.length, 301);
+    assert.equal(requests.length, 3); // list + detail page 1 + page 2
+    assert.ok(requests[2].url.includes("page=2"));
+    const { config, text } = configWith();
+    const result = await verify({
+      config,
+      text,
+      source: {
+        getIntroducingCommit: async () => ({ ...info }),
+        getApprovingReviews: async () => [],
+        resolveDecisionRecord: async () => ({ exists: true, text: "inventory version 1" }),
+      },
+    });
+    assert.equal(result.status, "approved");
+  });
+
+  test("a full 300-file page with NO pagination link is an UNRESOLVABLE completeness state ⇒ fail closed", async () => {
+    // A stripped/missing Link header on a cap-sized page cannot be
+    // distinguished from more pages, so the adapter refuses to certify a
+    // possibly-truncated list.
+    const { fetchImpl } = mockFetch([
+      { status: 200, body: LIST_BODY },
+      { status: 200, body: detailBody({ files: page300InScope() }) }, // no Link header
+    ]);
+    const source = createGitHubOwnerCommitSource({
+      repo: "GraveYield/salvor-bots",
+      fetchImpl,
+      decisionRecordPaths: [],
+    });
+    await assert.rejects(
+      () => source.getIntroducingCommit("config/d6/salvor-inventory.v1.json"),
+      VerificationUnavailableError,
+    );
+    // Loader integration with its own fresh scripted source (the probe
+    // above consumed the first script).
+    const { fetchImpl: loaderFetch } = mockFetch([
+      { status: 200, body: LIST_BODY },
+      { status: 200, body: detailBody({ files: page300InScope() }) }, // no Link header
+    ]);
+    const loaderSource = createGitHubOwnerCommitSource({
+      repo: "GraveYield/salvor-bots",
+      fetchImpl: loaderFetch,
+      decisionRecordPaths: [],
+    });
+    const { config, text } = configWith();
+    const result = await verify({ config, text, source: loaderSource });
+    assert.ok(result.status === "rejected" && result.reasonCode === "verification-unavailable");
+    assert.ok(result.message.includes("completeness cannot be established"));
+  });
+});
+
+describe("GitHub REST adapter — latest effective review decision (no stale approvals)", () => {
+  function review(
+    state: string,
+    login: string,
+    commitId: string | null,
+    submittedAt: string,
+    id: number,
+  ): Record<string, unknown> {
+    return { state, user: { login }, commit_id: commitId, submitted_at: submittedAt, id };
+  }
+
+  function reviewScript(sequence: Array<Record<string, unknown>>): {
+    source: ReturnType<typeof createGitHubOwnerCommitSource>;
+  } {
+    const { fetchImpl } = mockFetch([
+      { status: 200, body: [{ number: 13 }] },
+      { status: 200, body: sequence },
+    ]);
+    return {
+      source: createGitHubOwnerCommitSource({
+        repo: "GraveYield/salvor-bots",
+        fetchImpl,
+        decisionRecordPaths: [],
+      }),
+    };
+  }
+
+  const COMMIT = "introducing-sha";
+  const T0 = "2026-11-20T10:00:00Z";
+  const T1 = "2026-11-21T10:00:00Z";
+  const T2 = "2026-11-22T10:00:00Z";
+
+  test("approval FOLLOWED BY a change request from the same owner on the same SHA is NOT an effective approval", async () => {
+    const sequence = [
+      review("APPROVED", OWNER, COMMIT, T0, 1),
+      review("CHANGES_REQUESTED", OWNER, COMMIT, T1, 2),
+    ];
+    const probe = reviewScript(sequence);
+    const reviews = await probe.source.getApprovingReviews(COMMIT);
+    assert.equal(reviews.length, 0); // the stale approval is not surfaced
+    // Loader integration with its own fresh scripted source (the probe
+    // consumed the first script).
+    const loader = reviewScript(sequence);
+    const { config, text } = configWith();
+    const result = await verify({
+      config,
+      text,
+      source: {
+        getIntroducingCommit: async () => ({
+          sha: COMMIT,
+          authorLogin: ENGINEER,
+          committerLogin: ENGINEER,
+          date: "2026-11-20T00:00:00Z",
+          message: "m",
+          verification: { verified: false, reason: "unsigned" },
+          files: [{ filename: "config/d6/salvor-inventory.v1.json", status: "added" }],
+        }),
+        getApprovingReviews: (sha) => loader.source.getApprovingReviews(sha),
+        resolveDecisionRecord: async () => ({ exists: true, text: "inventory version 1" }),
+      },
+    });
+    assert.ok(result.status === "rejected" && result.reasonCode === "approver-not-allowlisted");
+  });
+
+  test("a DISMISSED approval is not an effective approval", async () => {
+    const { source } = reviewScript([
+      review("APPROVED", OWNER, COMMIT, T0, 1),
+      review("DISMISSED", OWNER, COMMIT, T1, 2),
+    ]);
+    const reviews = await source.getApprovingReviews(COMMIT);
+    assert.equal(reviews.length, 0);
+  });
+
+  test("change request FOLLOWED BY approval is an effective approval bound to its commit", async () => {
+    const { source } = reviewScript([
+      review("CHANGES_REQUESTED", OWNER, COMMIT, T0, 1),
+      review("APPROVED", OWNER, COMMIT, T1, 2),
+    ]);
+    const reviews = await source.getApprovingReviews(COMMIT);
+    assert.equal(reviews.length, 1);
+    assert.equal(reviews[0].login, OWNER);
+    assert.equal(reviews[0].commitSha, COMMIT);
+  });
+
+  test("COMMENTED after an approval does NOT cancel the effective approval", async () => {
+    const { source } = reviewScript([
+      review("APPROVED", OWNER, COMMIT, T0, 1),
+      review("COMMENTED", OWNER, COMMIT, T1, 2),
+    ]);
+    const reviews = await source.getApprovingReviews(COMMIT);
+    assert.equal(reviews.length, 1);
+    assert.equal(reviews[0].commitSha, COMMIT);
+  });
+
+  test("ordering is derived from submitted_at, NOT from API response order", async () => {
+    // Reviews returned out of chronological order: the LATER change request
+    // still supersedes the earlier approval.
+    const { source } = reviewScript([
+      review("CHANGES_REQUESTED", OWNER, COMMIT, T1, 2),
+      review("APPROVED", OWNER, COMMIT, T0, 1),
+    ]);
+    const reviews = await source.getApprovingReviews(COMMIT);
+    assert.equal(reviews.length, 0);
+  });
+
+  test("an effective approval from a DIFFERENT reviewer survives alongside a superseded owner decision", async () => {
+    const { source } = reviewScript([
+      review("APPROVED", "second-owner", COMMIT, T0, 1),
+      review("APPROVED", OWNER, COMMIT, T1, 2),
+      review("CHANGES_REQUESTED", OWNER, COMMIT, T2, 3),
+    ]);
+    const reviews = await source.getApprovingReviews(COMMIT);
+    assert.equal(reviews.length, 1);
+    assert.equal(reviews[0].login, "second-owner");
+    assert.equal(reviews[0].commitSha, COMMIT);
   });
 });
