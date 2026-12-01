@@ -36,6 +36,7 @@ export type InventoryRejectionCode =
   | "digest-mismatch" // recomputed digest != pinned digest
   | "identity-mismatch" // scope != configured environment (§7.4/§10.4)
   | "inventory-stale-halt" // stale approval AND policy = halt
+  | "commit-timestamp-invalid" // commit/verification timestamp missing, unparseable, or in the future
   | "verification-unavailable"; // commit source itself failed (network/API)
 
 export interface InventoryRejection {
@@ -70,8 +71,15 @@ export interface D6ApprovingReview {
   /** Reviewer GitHub login (as returned by the API). */
   login: string;
   state: "APPROVED";
-  /** The exact commit SHA the approving review is bound to. */
-  commitSha: string;
+  /**
+   * The commit SHA this review was actually submitted on (GitHub review
+   * `commit_id`). NULL when the API did not bind the review to a commit —
+   * such a review can never authorize a specific blob. The loader accepts
+   * an owner review only when this EXACTLY matches the inventory-
+   * introducing commit SHA; an approval made against an earlier commit
+   * does not authorize later, different inventory content.
+   */
+  commitSha: string | null;
 }
 
 export interface D6DecisionRecordResolution {
@@ -147,17 +155,35 @@ export function createGitHubOwnerCommitSource(options: {
       // The newest commit on main touching the inventory path introduces
       // the current blob (no reverts assumed; a revert is itself a
       // touching commit). per_page=1 + sort default = newest first.
+      //
+      // IMPORTANT: the list-commits response does NOT include the
+      // changed-file list. The file list is fetched from the commit-
+      // detail endpoint (`GET /repos/{repo}/commits/{sha}`), which is
+      // the authoritative source for `files`. A missing/incomplete file
+      // list yields `files: []` and the loader fails closed on an empty
+      // list — never an assumed-complete list.
       const commits = await getJson<Array<Record<string, unknown>>>(
         `/repos/${options.repo}/commits?sha=main&path=${encodeURIComponent(inventoryPath)}&per_page=1`,
       );
-      const c = commits[0];
-      if (c === undefined) return null;
-      const commit = c.commit as Record<string, unknown>;
-      const author = c.author as Record<string, unknown> | null;
-      const committer = c.committer as Record<string, unknown> | null;
+      const summary = commits[0];
+      if (summary === undefined) return null;
+      const sha = summary.sha as string;
+      const detail = await getJson<Record<string, unknown>>(
+        `/repos/${options.repo}/commits/${sha}`,
+      );
+      const commit = detail.commit as Record<string, unknown>;
+      const author = detail.author as Record<string, unknown> | null;
+      const committer = detail.committer as Record<string, unknown> | null;
       const verification = (commit.verification ?? {}) as Record<string, unknown>;
+      const rawFiles = detail.files;
+      const files = Array.isArray(rawFiles)
+        ? (rawFiles as Array<{ filename: string; status: string }>).map((f) => ({
+            filename: f.filename,
+            status: f.status,
+          }))
+        : [];
       return {
-        sha: c.sha as string,
+        sha,
         authorLogin: (author?.login as string | undefined) ?? null,
         committerLogin: (committer?.login as string | undefined) ?? null,
         date: (commit.author as Record<string, unknown>).date as string,
@@ -166,16 +192,17 @@ export function createGitHubOwnerCommitSource(options: {
           verified: verification.verified === true,
           reason: (verification.reason as string | undefined) ?? null,
         },
-        files: (c.files as Array<{ filename: string; status: string }>).map((f) => ({
-          filename: f.filename,
-          status: f.status,
-        })),
+        files,
       };
     },
 
     async getApprovingReviews(commitSha) {
-      // PRs associated with this exact commit, then their approving
-      // reviews. The binding to the exact SHA is the lookup itself.
+      // PRs associated with this exact commit, then their reviews. The
+      // binding to the exact SHA is NOT the lookup: each review carries
+      // its own `commit_id` (the commit it was submitted on), and that
+      // is what the loader requires to equal the inventory-introducing
+      // commit. An approval of an earlier commit is returned with that
+      // earlier SHA and cannot authorize newer content.
       const pulls = await getJson<Array<Record<string, unknown>>>(
         `/repos/${options.repo}/commits/${commitSha}/pulls`,
       );
@@ -189,7 +216,7 @@ export function createGitHubOwnerCommitSource(options: {
             out.push({
               login: (r.user as Record<string, unknown>).login as string,
               state: "APPROVED",
-              commitSha,
+              commitSha: (r.commit_id as string | null | undefined) ?? null,
             });
           }
         }
@@ -384,8 +411,17 @@ export async function verifyInventoryApproval(input: {
   if (!authorAllowlisted && !committerAllowlisted) {
     try {
       const reviews = await source.getApprovingReviews(commit.sha);
+      // Exact-commit binding (§7.2 item 2): a review authorizes this blob
+      // only if the review was submitted on THIS commit — its own
+      // `commit_id` (review.commitSha) must equal the introducing SHA. A
+      // review bound to an earlier commit does not approve later,
+      // different inventory content; a review with no commit binding
+      // (`null`) can never authorize a specific blob.
       const ownerReview = reviews.find(
-        (r) => loginMatches(r.login, config.approverAllowlist) && r.commitSha === commit.sha,
+        (r) =>
+          loginMatches(r.login, config.approverAllowlist) &&
+          r.commitSha !== null &&
+          r.commitSha.toLowerCase() === commit.sha.toLowerCase(),
       );
       if (ownerReview !== undefined) {
         approverLogin = ownerReview.login;
@@ -458,11 +494,39 @@ export async function verifyInventoryApproval(input: {
   // 9. Freshness (D6-OD-3: 30-day budget default; warn+flag, halt
   //    configurable). Staleness never *approves* anything; under `halt`
   //    it refuses observation outright, under `warn` it flags.
+  //
+  //    FAIL CLOSED ON TIMESTAMP EVIDENCE: the current time comes from the
+  //    injected clock (never the ambient Date.now(), so tests and the
+  //    acceptance suite are deterministic). An unparseable commit date, a
+  //    commit date in the FUTURE relative to the injected clock, or an
+  //    unparseable current time are all treated as INVALID freshness
+  //    evidence and reject — malformed timestamps can never make an
+  //    approval look fresh.
+  const nowMs = Date.parse(nowIso());
   const commitTime = Date.parse(commit.date);
-  const stale =
-    Number.isFinite(commitTime) &&
-    nowIso() !== undefined &&
-    Date.now() - commitTime > config.inventoryFreshnessDays * 24 * 60 * 60 * 1000;
+  if (!Number.isFinite(nowMs)) {
+    return {
+      status: "rejected",
+      reasonCode: "commit-timestamp-invalid",
+      message:
+        "the verification clock returned an unparseable timestamp — freshness evidence is invalid; fail closed (D6-OD-3)",
+    };
+  }
+  if (!Number.isFinite(commitTime)) {
+    return {
+      status: "rejected",
+      reasonCode: "commit-timestamp-invalid",
+      message: `the introducing commit's author date (${JSON.stringify(commit.date)}) is missing or unparseable — freshness evidence is invalid; fail closed (D6-OD-3)`,
+    };
+  }
+  if (commitTime > nowMs) {
+    return {
+      status: "rejected",
+      reasonCode: "commit-timestamp-invalid",
+      message: `the introducing commit's author date is in the future relative to the verification clock — timestamp evidence is invalid (clock skew or forged metadata); fail closed (D6-OD-3)`,
+    };
+  }
+  const stale = nowMs - commitTime > config.inventoryFreshnessDays * 24 * 60 * 60 * 1000;
   if (stale && config.stalePolicy === "halt") {
     return {
       status: "rejected",

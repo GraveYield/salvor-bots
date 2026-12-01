@@ -64,19 +64,19 @@ The parser never approves anything and never exposes a route to wallets; it retu
 2. The inventory document must exist. **In the D6-0 handover state it does not** ⇒ rejection `inventory-absent` — explicitly *not* an empty approved inventory.
 3. Strict schema parse (whole-document rejections surface their specific code).
 4. Scope vs configured environment: any mismatch (`cluster`, `pool_address`, `lp_mint`, `gravevault_program_id`, `expected_amm_program_id` when pinned) ⇒ `identity-mismatch` (§7.4/§10.4).
-5. The **introducing commit on `main`** is fetched for the inventory path.
-6. The commit must touch **only** `config/d6/` files ⇒ otherwise `touches-outside-config-d6`.
+5. The **introducing commit on `main`** is identified from the path-filtered commit list, then fetched in full from the commit-detail endpoint (`GET /repos/{repo}/commits/{sha}`) — the list response does **not** carry the changed-file list, so the file list is always taken from the detail response. A missing/incomplete file list yields an empty list and the loader fails closed (never an assumed-complete list).
+6. The commit must touch **only** `config/d6/` files ⇒ otherwise `touches-outside-config-d6` (an empty file list fails closed with the same code).
 7. Authorization, by exactly one of the two §7.2 item 2 mechanisms:
    - **Commit path:** the commit is cryptographically verified (`verification.verified == true`, GitHub web-flow or GPG) **and** its author or committer is on the owner allowlist. An unsigned commit with an allowlisted author ⇒ `commit-unsigned`.
-   - **Review path:** an allowlisted owner's approving review bound to this exact commit SHA on the PR that carries it.
+   - **Review path:** an allowlisted owner's approving review whose own `commit_id` (the commit the review was submitted on, per the GitHub API) **exactly matches** the inventory-introducing commit SHA. An approval made against an earlier commit does not authorize later, different inventory content; a review with no commit binding can never authorize a specific blob.
    - Anything else — including a signed commit authored by a non-allowlisted engineering or automation account, or a repository that merely contains the file — ⇒ `approver-not-allowlisted`. **Prior PR authorship or commit history confers no authority** (D6-OD-14; §7.5: a signature proves identity, never authorization).
 8. `approval_reference` must resolve to an existing owner decision record **that names this inventory version** ⇒ otherwise `approval-reference-unresolved`.
 9. The recomputed canonical digest must equal the owner's pinned digest ⇒ otherwise `digest-mismatch` (tamper detection, D6-A-1.5).
-10. Freshness (D6-OD-3): an approval older than the budget (default 30 days) is **stale**. Under `warn` the run proceeds with the inventory flagged non-authoritative; under `halt` ⇒ `inventory-stale-halt`.
+10. Freshness (D6-OD-3): computed against the injected verification clock (never the ambient wall clock, so behavior is deterministic and testable). An approval older than the budget (default 30 days) is **stale**. Under `warn` the run proceeds with the inventory flagged non-authoritative; under `halt` ⇒ `inventory-stale-halt`. Timestamp evidence that is missing, unparseable, or in the **future** relative to the verification clock ⇒ `commit-timestamp-invalid` — fail closed in either policy (malformed timestamps can never make an approval look fresh).
 
 On success the loader returns the §13.2-shaped record — `inventory_id` (digest), `version`, `commit_sha`, `approver_login`, `signature_verified`, `approval_reference`, `completeness_attested`, `effective_date`, `wallet_count`, `verified_at` — for persistence by the later D6-3 store step, plus the wallet list. **The wallet list exists only on the approved variant of the result**; every rejection variant carries no addresses. `assertUsableForObservation` is the single gate through which observation code (D6-2+) may obtain wallets — rejected, unavailable, or stale-halted verifications throw.
 
-The external facts come from an injectable `D6OwnerCommitSource`. The default implementation (`createGitHubOwnerCommitSource`) uses **read-only GitHub REST GETs** (introducing commit, PRs associated with the exact SHA, approving reviews, decision-record contents). It never talks to RPC and never reads chain state. An optional read-only API token raises rate limits; it is never placed in `.env.example`.
+The external facts come from an injectable `D6OwnerCommitSource`. The default implementation (`createGitHubOwnerCommitSource`) uses **read-only GitHub REST GETs** (path-filtered commit list, commit detail for the authoritative file list, PRs associated with the exact SHA, reviews with their `commit_id` bindings, decision-record contents). It never talks to RPC and never reads chain state. An optional read-only API token raises rate limits; it is never placed in `.env.example`. The adapter is exercised in tests against scripted HTTP responses mirroring the GitHub REST contract (the loader tests use injected fakes; the adapter tests cover the real response shapes, including the absent `files` field in the list response and per-review `commit_id` values).
 
 ## 5. Fail-closed conditions (summary, §7.4)
 
@@ -87,7 +87,9 @@ The external facts come from an injectable `D6OwnerCommitSource`. The default im
 | Schema invalid, extra keys, unsupported version, malformed address, duplicates | document rejected **whole** |
 | Attestation missing or altered | document rejected **whole** |
 | Scope ≠ configured environment | `identity-mismatch` — refuse to run |
-| Commit not found / unsigned without owner review / non-allowlisted approver / touches outside `config/d6/` | approval not verifiable — fail closed |
+| Commit not found / unsigned without owner review / non-allowlisted approver / touches outside `config/d6/` (or empty file list) | approval not verifiable — fail closed |
+| Review not bound to the exact introducing commit SHA (`commit_id` mismatch or absent) | `approver-not-allowlisted` — fail closed |
+| Commit or clock timestamp missing, unparseable, or in the future | `commit-timestamp-invalid` — fail closed under either stale policy |
 | `approval_reference` unresolved or not naming the version | fail closed |
 | Recomputed digest ≠ pinned digest | fail closed |
 | Approval stale | `warn`: proceed flagged non-authoritative · `halt`: refuse to run |

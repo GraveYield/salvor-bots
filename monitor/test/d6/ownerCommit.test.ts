@@ -27,6 +27,8 @@ import {
 } from "../../src/d6/inventory.js";
 import {
   assertUsableForObservation,
+  createGitHubOwnerCommitSource,
+  VerificationUnavailableError,
   verifyInventoryApproval,
   type D6ApprovingReview,
   type D6CommitInfo,
@@ -522,5 +524,382 @@ describe("the observation gate — no wallet/RPC reads from unverified inventory
     const approved = assertUsableForObservation(result);
     assert.equal(approved.wallets.length, 1);
     assert.equal(approved.wallets[0].wallet, syntheticKey(77));
+  });
+});
+
+describe("owner-commit verification — exact-commit review binding (regression)", () => {
+  test("an owner approval made against an EARLIER commit does not authorize a newer inventory commit", async () => {
+    // Scenario: owner approves inventory content at commit `earlier-sha`;
+    // afterwards a NEWER commit changes the inventory blob on main. The
+    // loader must fetch the introducing commit of the CURRENT blob and
+    // require the review to be bound to THAT exact SHA.
+    const { config, text } = configWith();
+    const result = await verify({
+      config,
+      text,
+      source: fakeSource({
+        sha: "newer-inventory-sha",
+        authorLogin: ENGINEER,
+        verified: false,
+        reviews: [{ login: OWNER, state: "APPROVED", commitSha: "earlier-sha" }],
+      }),
+    });
+    assert.ok(result.status === "rejected" && result.reasonCode === "approver-not-allowlisted");
+    assert.ok(!("wallets" in result));
+  });
+
+  test("a review with NO commit binding (commit_id null) can never authorize a specific blob", async () => {
+    const { config, text } = configWith();
+    const result = await verify({
+      config,
+      text,
+      source: fakeSource({
+        sha: "abc999",
+        authorLogin: ENGINEER,
+        verified: false,
+        reviews: [{ login: OWNER, state: "APPROVED", commitSha: null }],
+      }),
+    });
+    assert.ok(result.status === "rejected" && result.reasonCode === "approver-not-allowlisted");
+  });
+
+  test("an owner review bound to the exact introducing SHA authorizes (case-insensitive hex)", async () => {
+    const { config, text } = configWith();
+    const result = await verify({
+      config,
+      text,
+      source: fakeSource({
+        sha: "ABCDEF123456",
+        authorLogin: ENGINEER,
+        verified: false,
+        reviews: [{ login: OWNER, state: "APPROVED", commitSha: "abcdef123456" }],
+      }),
+    });
+    assert.equal(result.status, "approved");
+    if (result.status !== "approved") return;
+    assert.equal(result.record.approverLogin, OWNER);
+  });
+});
+
+describe("owner-commit verification — freshness evidence fails closed", () => {
+  test("an unparseable commit date is rejected, never treated as fresh", async () => {
+    const { config, text } = configWith();
+    const result = await verify({
+      config,
+      text,
+      source: fakeSource({
+        sha: "ts1",
+        authorLogin: OWNER,
+        verified: true,
+        date: "not-a-timestamp",
+      }),
+    });
+    assert.ok(result.status === "rejected" && result.reasonCode === "commit-timestamp-invalid");
+    assert.ok(!("wallets" in result));
+  });
+
+  test("a commit date in the FUTURE relative to the verification clock is rejected (clock skew or forged metadata)", async () => {
+    const { config, text } = configWith();
+    const result = await verify({
+      config,
+      text,
+      source: fakeSource({
+        sha: "ts2",
+        authorLogin: OWNER,
+        verified: true,
+        date: "2026-12-02T00:00:00Z",
+      }),
+    });
+    assert.ok(result.status === "rejected" && result.reasonCode === "commit-timestamp-invalid");
+  });
+
+  test("an unparseable verification-clock reading is rejected", async () => {
+    const { config, text } = configWith();
+    const result = await verify({
+      config,
+      text,
+      source: fakeSource({ sha: "ts3", authorLogin: OWNER, verified: true }),
+      nowIso: () => "garbage-clock",
+    });
+    assert.ok(result.status === "rejected" && result.reasonCode === "commit-timestamp-invalid");
+  });
+
+  test("freshness is computed against the INJECTED clock (deterministic, not ambient Date.now())", async () => {
+    const { config, text } = configWith();
+    // The fixture commit date is 2026-11-20. Against an injected clock of
+    // 2026-12-01 the approval is 11 days old — fresh. The same source with
+    // a clock pushed past the 30-day budget must be stale: proves the
+    // budget math uses the injected clock, not the wall clock.
+    const fresh = await verify({
+      config,
+      text,
+      source: fakeSource({ sha: "ts4", authorLogin: OWNER, verified: true }),
+    });
+    assert.ok(fresh.status === "approved" && fresh.stale === false);
+    const stale = await verify({
+      config,
+      text,
+      source: fakeSource({
+        sha: "ts5",
+        authorLogin: OWNER,
+        verified: true,
+        date: "2026-01-01T00:00:00Z",
+      }),
+    });
+    assert.ok(stale.status === "approved" && stale.stale === true);
+  });
+
+  test("freshness boundary: exactly at the budget is NOT stale; one millisecond past it is", async () => {
+    const { config, text } = configWith();
+    const atBoundary = await verify({
+      config,
+      text,
+      source: fakeSource({
+        sha: "ts6",
+        authorLogin: OWNER,
+        verified: true,
+        date: "2026-11-01T00:00:00.000Z",
+      }),
+    });
+    assert.ok(atBoundary.status === "approved" && atBoundary.stale === false);
+    const pastBoundary = await verify({
+      config,
+      text,
+      source: fakeSource({
+        sha: "ts7",
+        authorLogin: OWNER,
+        verified: true,
+        date: "2026-10-31T23:59:59.999Z",
+      }),
+    });
+    assert.ok(pastBoundary.status === "approved" && pastBoundary.stale === true);
+  });
+});
+
+// ─── Default GitHub REST adapter — exercised with a mocked fetch ─────────
+//
+// These tests exist because the loader tests above use injected fake
+// sources; they cannot establish that the REAL GitHub integration parses
+// the actual response shapes. The adapter is run here against scripted
+// HTTP responses mirroring the GitHub REST contract: the list-commits
+// response (which does NOT include a files array) and the commit-detail
+// response (which does), PR reviews carrying their own commit_id, and
+// non-OK HTTP responses.
+
+interface RecordedRequest {
+  url: string;
+}
+
+/** Sequential scripted responses for the adapter's GETs. */
+function mockFetch(script: Array<{ status: number; body: unknown }>): {
+  fetchImpl: typeof fetch;
+  requests: RecordedRequest[];
+} {
+  const requests: RecordedRequest[] = [];
+  const fetchImpl = (async (input: string | URL | Request) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    requests.push({ url });
+    const next = script.shift();
+    if (next === undefined) return new Response("script exhausted", { status: 500 });
+    return new Response(next.status === 200 ? JSON.stringify(next.body) : "error", {
+      status: next.status,
+      headers: { "Content-Type": "application/json" },
+    });
+  }) as typeof fetch;
+  return { fetchImpl, requests };
+}
+
+const LIST_BODY = [
+  {
+    sha: "introducing-sha",
+    // Deliberately NO `files` field: the list-commits response does not
+    // carry the changed-file list.
+    commit: { message: "should be superseded by the detail response" },
+  },
+];
+
+function detailBody(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    sha: "introducing-sha",
+    commit: {
+      message: "chore(d6): inventory v1",
+      author: { name: "owner", date: "2026-11-20T00:00:00Z" },
+      committer: { name: "owner", date: "2026-11-20T00:00:00Z" },
+      verification: { verified: true, reason: null },
+    },
+    author: { login: OWNER },
+    committer: { login: OWNER },
+    files: [{ filename: "config/d6/salvor-inventory.v1.json", status: "added" }],
+    ...overrides,
+  };
+}
+
+describe("GitHub REST adapter — commit-detail file list (regression for the list-response defect)", () => {
+  test("getIntroducingCommit fetches the commit DETAIL and takes the file list from it", async () => {
+    const { fetchImpl, requests } = mockFetch([
+      { status: 200, body: LIST_BODY },
+      { status: 200, body: detailBody() },
+    ]);
+    const source = createGitHubOwnerCommitSource({
+      repo: "GraveYield/salvor-bots",
+      fetchImpl,
+      decisionRecordPaths: [],
+    });
+    const info = await source.getIntroducingCommit("config/d6/salvor-inventory.v1.json");
+    assert.ok(info !== null);
+    assert.equal(info.sha, "introducing-sha");
+    // Two GETs: the path-list to identify the SHA, then the detail fetch
+    // that actually carries `files`.
+    assert.equal(requests.length, 2);
+    assert.ok(requests[0].url.includes("/commits?sha=main&path="));
+    assert.ok(requests[1].url.endsWith("/commits/introducing-sha"));
+    assert.equal(info.files.length, 1);
+    assert.equal(info.files[0].filename, "config/d6/salvor-inventory.v1.json");
+    assert.equal(info.verification.verified, true);
+    assert.equal(info.authorLogin, OWNER);
+  });
+
+  test("a detail response with a MISSING file list yields files: [] and the loader fails closed", async () => {
+    const { fetchImpl } = mockFetch([
+      { status: 200, body: LIST_BODY },
+      { status: 200, body: detailBody({ files: undefined }) },
+    ]);
+    const source = createGitHubOwnerCommitSource({
+      repo: "GraveYield/salvor-bots",
+      fetchImpl,
+      decisionRecordPaths: [],
+    });
+    const info = await source.getIntroducingCommit("config/d6/salvor-inventory.v1.json");
+    assert.ok(info !== null);
+    assert.equal(info.files.length, 0); // never an assumed-complete list
+    // Loader integration with its OWN scripted source (fresh script),
+    // replaying exactly what the adapter produced for the missing list.
+    const { config, text } = configWith();
+    const result = await verify({
+      config,
+      text,
+      source: {
+        getIntroducingCommit: async () => ({ ...info }),
+        getApprovingReviews: async () => [],
+        resolveDecisionRecord: async () => ({ exists: true, text: "inventory version 1" }),
+      },
+    });
+    assert.ok(result.status === "rejected" && result.reasonCode === "touches-outside-config-d6");
+    assert.ok(result.message.includes("(no file list available)"));
+  });
+
+  test("a non-OK response fails closed as verification-unavailable", async () => {
+    const { fetchImpl } = mockFetch([{ status: 502, body: null }]);
+    const source = createGitHubOwnerCommitSource({
+      repo: "GraveYield/salvor-bots",
+      fetchImpl,
+      decisionRecordPaths: [],
+    });
+    await assert.rejects(
+      () => source.getIntroducingCommit("config/d6/salvor-inventory.v1.json"),
+      VerificationUnavailableError,
+    );
+    const { config, text } = configWith();
+    const result = await verify({ config, text, source });
+    assert.ok(result.status === "rejected" && result.reasonCode === "verification-unavailable");
+  });
+});
+
+describe("GitHub REST adapter — review commit_id binding (regression for the attribution defect)", () => {
+  test("the adapter returns each review's OWN commit_id, not the queried SHA", async () => {
+    const { fetchImpl } = mockFetch([
+      { status: 200, body: [{ number: 13 }] }, // PRs associated with the commit
+      {
+        status: 200,
+        body: [
+          // An approval submitted on an EARLIER commit — commit_id is the
+          // review's own binding, NOT the commit we asked about.
+          { state: "APPROVED", user: { login: OWNER }, commit_id: "earlier-sha" },
+          // A review with no commit binding.
+          { state: "APPROVED", user: { login: "someone-else" }, commit_id: null },
+        ],
+      },
+    ]);
+    const source = createGitHubOwnerCommitSource({
+      repo: "GraveYield/salvor-bots",
+      fetchImpl,
+      decisionRecordPaths: [],
+    });
+    const reviews = await source.getApprovingReviews("introducing-sha");
+    assert.equal(reviews.length, 2);
+    assert.equal(reviews[0].commitSha, "earlier-sha");
+    assert.equal(reviews[1].commitSha, null);
+    // And the loader rejects: neither review binds to the introducing SHA.
+    // (Fresh scripted reviews — the probe above consumed the first script.)
+    const { config, text } = configWith();
+    const { fetchImpl: reviewFetch } = mockFetch([
+      { status: 200, body: [{ number: 13 }] },
+      {
+        status: 200,
+        body: [
+          { state: "APPROVED", user: { login: OWNER }, commit_id: "earlier-sha" },
+          { state: "APPROVED", user: { login: "someone-else" }, commit_id: null },
+        ],
+      },
+    ]);
+    const reviewSource = createGitHubOwnerCommitSource({
+      repo: "GraveYield/salvor-bots",
+      fetchImpl: reviewFetch,
+      decisionRecordPaths: [],
+    });
+    const result = await verify({
+      config,
+      text,
+      source: {
+        getIntroducingCommit: async () => ({
+          sha: "introducing-sha",
+          authorLogin: ENGINEER,
+          committerLogin: ENGINEER,
+          date: "2026-11-20T00:00:00Z",
+          message: "m",
+          verification: { verified: false, reason: "unsigned" },
+          files: [{ filename: "config/d6/salvor-inventory.v1.json", status: "added" }],
+        }),
+        getApprovingReviews: (sha) => reviewSource.getApprovingReviews(sha),
+        resolveDecisionRecord: async () => ({ exists: true, text: "inventory version 1" }),
+      },
+    });
+    assert.ok(result.status === "rejected" && result.reasonCode === "approver-not-allowlisted");
+  });
+
+  test("the loader accepts a PR-mediated approval whose API commit_id equals the introducing SHA", async () => {
+    const { fetchImpl } = mockFetch([
+      { status: 200, body: [{ number: 13 }] },
+      {
+        status: 200,
+        body: [{ state: "APPROVED", user: { login: OWNER }, commit_id: "introducing-sha" }],
+      },
+    ]);
+    const source = createGitHubOwnerCommitSource({
+      repo: "GraveYield/salvor-bots",
+      fetchImpl,
+      decisionRecordPaths: [],
+    });
+    const { config, text } = configWith();
+    const result = await verify({
+      config,
+      text,
+      source: {
+        getIntroducingCommit: async () => ({
+          sha: "introducing-sha",
+          authorLogin: ENGINEER,
+          committerLogin: ENGINEER,
+          date: "2026-11-20T00:00:00Z",
+          message: "m",
+          verification: { verified: false, reason: "unsigned" },
+          files: [{ filename: "config/d6/salvor-inventory.v1.json", status: "added" }],
+        }),
+        getApprovingReviews: (sha) => source.getApprovingReviews(sha),
+        resolveDecisionRecord: async () => ({ exists: true, text: "inventory version 1" }),
+      },
+    });
+    assert.equal(result.status, "approved");
+    if (result.status !== "approved") return;
+    assert.equal(result.record.approverLogin, OWNER);
   });
 });
