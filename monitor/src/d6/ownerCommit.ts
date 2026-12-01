@@ -178,20 +178,49 @@ export function createGitHubOwnerCommitSource(options: {
     return data;
   }
 
-  /** Extract the `rel="next"` target from a GitHub `Link` header. */
-  function nextPageUrl(linkHeader: string | null): string | null {
+  /**
+   * Extract the `rel="next"` target from a GitHub `Link` header. FAIL
+   * CLOSED on a MALFORMED header: one that is present but cannot be
+   * parsed reliably (no entry in the strict `<url>; rel="type"` form,
+   * content outside that form besides the commas/whitespace joining
+   * entries, an unquoted rel value, or an empty target) throws
+   * `VerificationUnavailableError` — it must never be silently read as
+   * "no next page", which would let a page below the per-page cap be
+   * mistaken for a genuinely final page and leave the retrieved history
+   * truncated. A structurally VALID header that simply carries no
+   * `rel="next"` entry is not malformed and yields null (final page).
+   */
+  function nextPageUrl(linkHeader: string | null, what: string): string | null {
     if (linkHeader === null) return null;
-    const m = /<([^>]+)>;\s*rel="next"/.exec(linkHeader);
-    return m === null ? null : (m[1] as string);
+    const entryRe = /<([^>]+)>;\s*rel="([a-z0-9-]+)"/g;
+    const entryStripRe = /<[^>]+>;\s*rel="[a-z0-9-]+"/g;
+    let matched = false;
+    let next: string | null = null;
+    let m: RegExpExecArray | null;
+    while ((m = entryRe.exec(linkHeader)) !== null) {
+      matched = true;
+      if (m[2] === "next") next = m[1] as string;
+    }
+    const residual = linkHeader.replace(entryStripRe, "").replace(/[\s,]/g, "");
+    if (!matched || residual !== "") {
+      throw new VerificationUnavailableError(
+        new Error(
+          `${what}: malformed Link header ("${linkHeader}") — pagination continuation cannot be established; fail closed`,
+        ),
+      );
+    }
+    return next;
   }
 
   /**
    * GET a paginated list endpoint and follow EVERY `Link` rel="next"
    * page, returning the complete concatenated array. FAIL CLOSED ON
    * COMPLETENESS: a page at the per-page cap with no next link (header
-   * missing/stripped), a non-array payload, or pagination exceeding 50
-   * pages all throw `VerificationUnavailableError` — a truncated list is
-   * never returned to the verification procedure.
+   * missing/stripped), a MALFORMED Link header (present but not reliably
+   * parseable — never silently treated as a final page, even below the
+   * cap), a non-array payload, or pagination exceeding 50 pages all
+   * throw `VerificationUnavailableError` — a truncated list is never
+   * returned to the verification procedure.
    */
   async function getJsonAllPages(urlOrPath: string): Promise<Array<Record<string, unknown>>> {
     let url = urlOrPath;
@@ -216,7 +245,7 @@ export function createGitHubOwnerCommitSource(options: {
       }
       const pageItems = data as Array<Record<string, unknown>>;
       out.push(...pageItems);
-      const next = nextPageUrl(linkHeader);
+      const next = nextPageUrl(linkHeader, `GET ${urlOrPath}`);
       if (next !== null) {
         url = next;
         continue;
@@ -285,7 +314,7 @@ export function createGitHubOwnerCommitSource(options: {
           }
         }
         const atPageCap = Array.isArray(pageFiles) && pageFiles.length >= 300;
-        const next = nextPageUrl(link);
+        const next = nextPageUrl(link, "commit detail");
         if (next !== null) {
           const nextPage = await getJsonWithRes<Record<string, unknown>>(next);
           page = nextPage.data;

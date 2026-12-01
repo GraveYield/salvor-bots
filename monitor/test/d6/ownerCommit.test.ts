@@ -1478,6 +1478,114 @@ describe("GitHub REST adapter — review-history pagination (fail-closed complet
     await assert.rejects(() => source.getApprovingReviews(COMMIT), VerificationUnavailableError);
   });
 
+  test("a MALFORMED Link header on a page BELOW the cap fails closed (never read as a final page)", async () => {
+    // The page is smaller than perPage AND carries a Link header whose
+    // structure cannot be parsed reliably. The parser must not silently
+    // equate "no parseable rel=next" with "genuinely final page" — the
+    // continuation state is unresolvable, so verification aborts.
+    const malformedCases: string[] = [
+      "garbage", // no <url>; rel="..." structure at all
+      "</pages/2>; rel=next", // unquoted rel value
+      "<https://api.github.com/repos/GraveYield/salvor-bots/pulls/13/reviews?page=2", // truncated before the rel part
+      '<>; rel="next"', // empty continuation target
+      '<https://api.github.com/repos/x?page=2>; rel="next" oops', // trailing content outside the entry grammar
+    ];
+    for (const linkValue of malformedCases) {
+      const script = () =>
+        mockFetch([
+          { status: 200, body: [{ number: 13 }] },
+          {
+            status: 200,
+            body: [review("APPROVED", OWNER, COMMIT, T0, 1)], // 1 item < perPage
+            headers: { Link: linkValue },
+          },
+        ]);
+      const { fetchImpl } = script();
+      const source = createGitHubOwnerCommitSource({
+        repo: "GraveYield/salvor-bots",
+        fetchImpl,
+        decisionRecordPaths: [],
+        perPage: 2,
+      });
+      await assert.rejects(
+        () => source.getApprovingReviews(COMMIT),
+        VerificationUnavailableError,
+        `expected fail-closed for Link header: ${String(linkValue)}`,
+      );
+      // Loader integration: the malformed header can never produce an
+      // accepted verification from a possibly-truncated history.
+      const loader = createGitHubOwnerCommitSource({
+        repo: "GraveYield/salvor-bots",
+        fetchImpl: script().fetchImpl,
+        decisionRecordPaths: [],
+        perPage: 2,
+      });
+      const { config, text } = configWith();
+      const result = await verify({
+        config,
+        text,
+        source: {
+          getIntroducingCommit: stubCommit(),
+          getApprovingReviews: (sha) => loader.getApprovingReviews(sha),
+          resolveDecisionRecord: async () => ({ exists: true, text: "inventory version 1" }),
+        },
+      });
+      assert.ok(
+        result.status === "rejected" && result.reasonCode === "verification-unavailable",
+        `expected loader verification-unavailable for Link header: ${String(linkValue)}`,
+      );
+    }
+  });
+
+  test("a VALID Link header carrying no rel=next on a below-cap page is a genuine final page", async () => {
+    // Distinguishes the corrected parser from blanket rejection: a
+    // structurally valid header that simply has no rel="next" entry
+    // (e.g. only rel="prev"/"last" on the last page) is NOT malformed —
+    // the single-page history is complete and the approval is surfaced.
+    const { fetchImpl } = mockFetch([
+      { status: 200, body: [{ number: 13 }] },
+      {
+        status: 200,
+        body: [review("APPROVED", OWNER, COMMIT, T0, 1)], // 1 item < perPage
+        headers: {
+          Link: '<https://api.github.com/repos/GraveYield/salvor-bots/pulls/13/reviews?page=1>; rel="prev", <https://api.github.com/repos/GraveYield/salvor-bots/pulls/13/reviews?page=3>; rel="last"',
+        },
+      },
+    ]);
+    const source = createGitHubOwnerCommitSource({
+      repo: "GraveYield/salvor-bots",
+      fetchImpl,
+      decisionRecordPaths: [],
+      perPage: 2,
+    });
+    const reviews = await source.getApprovingReviews(COMMIT);
+    assert.equal(reviews.length, 1);
+    assert.equal(reviews[0].login, OWNER);
+    assert.equal(reviews[0].state, "APPROVED");
+  });
+
+  test("a MALFORMED Link header on a commit-detail page fails closed (changed-file path)", async () => {
+    // The same parser guards the commit-detail changed-file pagination;
+    // a malformed header there aborts the verification too.
+    const { fetchImpl } = mockFetch([
+      { status: 200, body: LIST_BODY },
+      {
+        status: 200,
+        body: detailBody(),
+        headers: { Link: "not-a-link-header" },
+      },
+    ]);
+    const source = createGitHubOwnerCommitSource({
+      repo: "GraveYield/salvor-bots",
+      fetchImpl,
+      decisionRecordPaths: [],
+    });
+    await assert.rejects(
+      () => source.getIntroducingCommit("config/d6/salvor-inventory.v1.json"),
+      VerificationUnavailableError,
+    );
+  });
+
   test("an invalid perPage option fails fast at construction", () => {
     assert.throws(
       () => createGitHubOwnerCommitSource({ repo: "GraveYield/salvor-bots", perPage: 101 }),
