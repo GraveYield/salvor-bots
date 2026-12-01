@@ -1537,6 +1537,71 @@ describe("GitHub REST adapter — review-history pagination (fail-closed complet
     }
   });
 
+  test("a Link header with TWO rel=next entries fails closed (ambiguous continuation, adapter AND loader)", async () => {
+    // Two rel="next" entries would let a naive "last match wins" parser
+    // silently skip the first continuation page — the true continuation
+    // is ambiguous, so the history is unresolvable and must abort.
+    const dupLink =
+      '<https://api.github.com/repos/GraveYield/salvor-bots/pulls/13/reviews?page=2>; rel="next", ' +
+      '<https://api.github.com/repos/GraveYield/salvor-bots/pulls/13/reviews?page=99>; rel="next"';
+    const script = () =>
+      mockFetch([
+        { status: 200, body: [{ number: 13 }] },
+        {
+          status: 200,
+          // 2 items = perPage, so even the cap rule would reject — but
+          // the assertion below proves the AMBIGUITY is what fired.
+          body: [
+            review("APPROVED", OWNER, COMMIT, T0, 1),
+            review("APPROVED", "other", COMMIT, T0, 2),
+          ],
+          headers: { Link: dupLink },
+        },
+      ]);
+    // Adapter: the ambiguous header is rejected outright, never followed
+    // to either continuation URL.
+    const { fetchImpl, requests } = script();
+    const source = createGitHubOwnerCommitSource({
+      repo: "GraveYield/salvor-bots",
+      fetchImpl,
+      decisionRecordPaths: [],
+      perPage: 2,
+    });
+    await assert.rejects(
+      () => source.getApprovingReviews(COMMIT),
+      (err: unknown) => {
+        assert.ok(err instanceof VerificationUnavailableError);
+        assert.match(err.message, /2 rel="next" entries/);
+        assert.match(err.message, /ambiguous/);
+        return true;
+      },
+    );
+    assert.ok(
+      !requests.some((r) => r.url.includes("?page=")),
+      "neither continuation URL of the ambiguous header was fetched",
+    );
+    // Loader: the ambiguous pagination state can never produce an
+    // accepted verification from a possibly-truncated history.
+    const loader = createGitHubOwnerCommitSource({
+      repo: "GraveYield/salvor-bots",
+      fetchImpl: script().fetchImpl,
+      decisionRecordPaths: [],
+      perPage: 2,
+    });
+    const { config, text } = configWith();
+    const result = await verify({
+      config,
+      text,
+      source: {
+        getIntroducingCommit: stubCommit(),
+        getApprovingReviews: (sha) => loader.getApprovingReviews(sha),
+        resolveDecisionRecord: async () => ({ exists: true, text: "inventory version 1" }),
+      },
+    });
+    assert.ok(result.status === "rejected" && result.reasonCode === "verification-unavailable");
+    assert.ok(result.message.includes('rel="next" entries'));
+  });
+
   test("a VALID Link header carrying no rel=next on a below-cap page is a genuine final page", async () => {
     // Distinguishes the corrected parser from blanket rejection: a
     // structurally valid header that simply has no rel="next" entry

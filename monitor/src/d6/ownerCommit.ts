@@ -183,29 +183,37 @@ export function createGitHubOwnerCommitSource(options: {
    * CLOSED on a MALFORMED header: one that is present but cannot be
    * parsed reliably (no entry in the strict `<url>; rel="type"` form,
    * content outside that form besides the commas/whitespace joining
-   * entries, an unquoted rel value, or an empty target) throws
-   * `VerificationUnavailableError` — it must never be silently read as
-   * "no next page", which would let a page below the per-page cap be
-   * mistaken for a genuinely final page and leave the retrieved history
-   * truncated. A structurally VALID header that simply carries no
-   * `rel="next"` entry is not malformed and yields null (final page).
+   * entries, an unquoted rel value, an empty target, or MORE THAN ONE
+   * `rel="next"` entry) throws `VerificationUnavailableError` — it must
+   * never be silently read as "no next page" or follow an ambiguous
+   * continuation, which would let a page below the per-page cap be
+   * mistaken for a genuinely final page or skip a continuation page and
+   * leave the retrieved history truncated. A structurally VALID header
+   * that carries exactly zero `rel="next"` entries is not malformed and
+   * yields null (final page); exactly one yields its target.
    */
   function nextPageUrl(linkHeader: string | null, what: string): string | null {
     if (linkHeader === null) return null;
     const entryRe = /<([^>]+)>;\s*rel="([a-z0-9-]+)"/g;
     const entryStripRe = /<[^>]+>;\s*rel="[a-z0-9-]+"/g;
     let matched = false;
+    let nextCount = 0;
     let next: string | null = null;
     let m: RegExpExecArray | null;
     while ((m = entryRe.exec(linkHeader)) !== null) {
       matched = true;
-      if (m[2] === "next") next = m[1] as string;
+      if (m[2] === "next") {
+        nextCount++;
+        next = m[1] as string;
+      }
     }
     const residual = linkHeader.replace(entryStripRe, "").replace(/[\s,]/g, "");
-    if (!matched || residual !== "") {
+    if (!matched || residual !== "" || nextCount > 1) {
       throw new VerificationUnavailableError(
         new Error(
-          `${what}: malformed Link header ("${linkHeader}") — pagination continuation cannot be established; fail closed`,
+          nextCount > 1
+            ? `${what}: Link header carries ${nextCount} rel="next" entries — the pagination continuation is ambiguous, result completeness cannot be established; fail closed`
+            : `${what}: malformed Link header ("${linkHeader}") — pagination continuation cannot be established; fail closed`,
         ),
       );
     }
