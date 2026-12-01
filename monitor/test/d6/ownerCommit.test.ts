@@ -1141,3 +1141,248 @@ describe("GitHub REST adapter — latest effective review decision (no stale app
     assert.equal(reviews[0].commitSha, COMMIT);
   });
 });
+
+describe("GitHub REST adapter — review-history pagination (fail-closed completeness)", () => {
+  // Both the associated-PR lookup and each PR's review list are paginated
+  // endpoints (GitHub default 30, max 100 per page). The latest-effective-
+  // decision logic is only sound over the COMPLETE review history: an
+  // owner's later CHANGES_REQUESTED on page 2 must be able to supersede an
+  // APPROVED on page 1. Tests use perPage: 2 so pages are small and the
+  // cap/no-link ambiguity is deterministic.
+
+  function review(
+    state: string,
+    login: string,
+    commitId: string | null,
+    submittedAt: string,
+    id: number,
+  ): Record<string, unknown> {
+    return { state, user: { login }, commit_id: commitId, submitted_at: submittedAt, id };
+  }
+
+  const COMMIT = "introducing-sha";
+  const T0 = "2026-11-20T10:00:00Z";
+  const T1 = "2026-11-21T10:00:00Z";
+
+  function stubCommit() {
+    return async () => ({
+      sha: COMMIT,
+      authorLogin: ENGINEER,
+      committerLogin: ENGINEER,
+      date: "2026-11-20T00:00:00Z",
+      message: "m",
+      verification: { verified: false, reason: "unsigned" },
+      files: [{ filename: "config/d6/salvor-inventory.v1.json", status: "added" }],
+    });
+  }
+
+  test("approval on page 1 SUPERSEDED by a change request on page 2 ⇒ no effective approval, loader rejects", async () => {
+    const { fetchImpl, requests } = mockFetch([
+      { status: 200, body: [{ number: 13 }] }, // associated PRs (1 item < perPage, complete)
+      // Reviews page 1: full (2 items = perPage) WITH a next link.
+      {
+        status: 200,
+        body: [
+          review("APPROVED", OWNER, COMMIT, T0, 1),
+          review("COMMENTED", "bystander", COMMIT, T0, 2),
+        ],
+        headers: {
+          Link: '<https://api.github.com/repos/GraveYield/salvor-bots/pulls/13/reviews?page=2>; rel="next"',
+        },
+      },
+      // Reviews page 2: the SAME owner later requests changes.
+      { status: 200, body: [review("CHANGES_REQUESTED", OWNER, COMMIT, T1, 3)] },
+    ]);
+    const source = createGitHubOwnerCommitSource({
+      repo: "GraveYield/salvor-bots",
+      fetchImpl,
+      decisionRecordPaths: [],
+      perPage: 2,
+    });
+    const reviews = await source.getApprovingReviews(COMMIT);
+    assert.equal(reviews.length, 0); // page 2 superseded the page-1 approval
+    assert.ok(requests.some((r) => r.url.includes("pulls/13/reviews") && r.url.includes("page=2")));
+    // Loader integration (fresh scripted source).
+    const loader = createGitHubOwnerCommitSource({
+      repo: "GraveYield/salvor-bots",
+      fetchImpl: (() => {
+        const { fetchImpl: f2 } = mockFetch([
+          { status: 200, body: [{ number: 13 }] },
+          {
+            status: 200,
+            body: [
+              review("APPROVED", OWNER, COMMIT, T0, 1),
+              review("COMMENTED", "bystander", COMMIT, T0, 2),
+            ],
+            headers: {
+              Link: '<https://api.github.com/repos/GraveYield/salvor-bots/pulls/13/reviews?page=2>; rel="next"',
+            },
+          },
+          { status: 200, body: [review("CHANGES_REQUESTED", OWNER, COMMIT, T1, 3)] },
+        ]);
+        return f2;
+      })(),
+      decisionRecordPaths: [],
+      perPage: 2,
+    });
+    const { config, text } = configWith();
+    const result = await verify({
+      config,
+      text,
+      source: {
+        getIntroducingCommit: stubCommit(),
+        getApprovingReviews: (sha) => loader.getApprovingReviews(sha),
+        resolveDecisionRecord: async () => ({ exists: true, text: "inventory version 1" }),
+      },
+    });
+    assert.ok(result.status === "rejected" && result.reasonCode === "approver-not-allowlisted");
+  });
+
+  test("associated-PR pagination is followed: a relevant PR on page 2 is NOT missed", async () => {
+    const { fetchImpl, requests } = mockFetch([
+      // Associated-PRs page 1: full (2 items = perPage) WITH a next link.
+      {
+        status: 200,
+        body: [{ number: 11 }, { number: 12 }],
+        headers: {
+          Link: '<https://api.github.com/repos/GraveYield/salvor-bots/commits/introducing-sha/pulls?page=2>; rel="next"',
+        },
+      },
+      // Page 2: the PR that actually carries the owner approval.
+      { status: 200, body: [{ number: 13 }] },
+      { status: 200, body: [] }, // reviews for PR 11
+      { status: 200, body: [] }, // reviews for PR 12
+      // Reviews for PR 13: an effective owner approval on the exact SHA.
+      { status: 200, body: [review("APPROVED", OWNER, COMMIT, T0, 1)] },
+    ]);
+    const source = createGitHubOwnerCommitSource({
+      repo: "GraveYield/salvor-bots",
+      fetchImpl,
+      decisionRecordPaths: [],
+      perPage: 2,
+    });
+    const reviews = await source.getApprovingReviews(COMMIT);
+    assert.equal(reviews.length, 1);
+    assert.equal(reviews[0].login, OWNER);
+    assert.equal(reviews[0].commitSha, COMMIT);
+    // All three PRs' review lists were fetched, and page 2 was followed.
+    const reviewUrls = requests.map((r) => r.url).filter((u) => u.includes("/reviews"));
+    assert.equal(reviewUrls.length, 3);
+    assert.ok(
+      requests.some(
+        (r) => r.url.includes("commits/introducing-sha/pulls") && r.url.includes("page=2"),
+      ),
+      "the associated-PRs page-2 URL (from the Link header) was fetched",
+    );
+    // Loader accepts the PR-mediated approval.
+    const loaderScript = mockFetch([
+      {
+        status: 200,
+        body: [{ number: 11 }, { number: 12 }],
+        headers: {
+          Link: '<https://api.github.com/repos/GraveYield/salvor-bots/commits/introducing-sha/pulls?page=2>; rel="next"',
+        },
+      },
+      { status: 200, body: [{ number: 13 }] },
+      { status: 200, body: [] },
+      { status: 200, body: [] },
+      { status: 200, body: [review("APPROVED", OWNER, COMMIT, T0, 1)] },
+    ]);
+    const loader = createGitHubOwnerCommitSource({
+      repo: "GraveYield/salvor-bots",
+      fetchImpl: loaderScript.fetchImpl,
+      decisionRecordPaths: [],
+      perPage: 2,
+    });
+    const { config, text } = configWith();
+    const result = await verify({
+      config,
+      text,
+      source: {
+        getIntroducingCommit: stubCommit(),
+        getApprovingReviews: (sha) => loader.getApprovingReviews(sha),
+        resolveDecisionRecord: async () => ({ exists: true, text: "inventory version 1" }),
+      },
+    });
+    assert.equal(result.status, "approved");
+    if (result.status !== "approved") return;
+    assert.equal(result.record.approverLogin, OWNER);
+  });
+
+  test("a full page of reviews with NO pagination link is an UNRESOLVABLE completeness state ⇒ fail closed", async () => {
+    const { fetchImpl } = mockFetch([
+      { status: 200, body: [{ number: 13 }] },
+      // 2 items = perPage, no Link header: cannot be distinguished from
+      // "more pages exist" → refuse to certify the truncated history.
+      {
+        status: 200,
+        body: [
+          review("APPROVED", OWNER, COMMIT, T0, 1),
+          review("APPROVED", "other", COMMIT, T0, 2),
+        ],
+      },
+    ]);
+    const source = createGitHubOwnerCommitSource({
+      repo: "GraveYield/salvor-bots",
+      fetchImpl,
+      decisionRecordPaths: [],
+      perPage: 2,
+    });
+    await assert.rejects(() => source.getApprovingReviews(COMMIT), VerificationUnavailableError);
+    const loader = createGitHubOwnerCommitSource({
+      repo: "GraveYield/salvor-bots",
+      fetchImpl: (() => {
+        const { fetchImpl: f2 } = mockFetch([
+          { status: 200, body: [{ number: 13 }] },
+          {
+            status: 200,
+            body: [
+              review("APPROVED", OWNER, COMMIT, T0, 1),
+              review("APPROVED", "other", COMMIT, T0, 2),
+            ],
+          },
+        ]);
+        return f2;
+      })(),
+      decisionRecordPaths: [],
+      perPage: 2,
+    });
+    const { config, text } = configWith();
+    const result = await verify({
+      config,
+      text,
+      source: {
+        getIntroducingCommit: stubCommit(),
+        getApprovingReviews: (sha) => loader.getApprovingReviews(sha),
+        resolveDecisionRecord: async () => ({ exists: true, text: "inventory version 1" }),
+      },
+    });
+    assert.ok(result.status === "rejected" && result.reasonCode === "verification-unavailable");
+    assert.ok(result.message.includes("completeness cannot be established"));
+  });
+
+  test("a non-array payload on a list endpoint fails closed", async () => {
+    const { fetchImpl } = mockFetch([
+      { status: 200, body: [{ number: 13 }] },
+      { status: 200, body: { unexpected: "object" } },
+    ]);
+    const source = createGitHubOwnerCommitSource({
+      repo: "GraveYield/salvor-bots",
+      fetchImpl,
+      decisionRecordPaths: [],
+      perPage: 2,
+    });
+    await assert.rejects(() => source.getApprovingReviews(COMMIT), VerificationUnavailableError);
+  });
+
+  test("an invalid perPage option fails fast at construction", () => {
+    assert.throws(
+      () => createGitHubOwnerCommitSource({ repo: "GraveYield/salvor-bots", perPage: 101 }),
+      /perPage must be an integer in 1..100/,
+    );
+    assert.throws(
+      () => createGitHubOwnerCommitSource({ repo: "GraveYield/salvor-bots", perPage: 0 }),
+      /perPage must be an integer in 1..100/,
+    );
+  });
+});

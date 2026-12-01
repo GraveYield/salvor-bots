@@ -131,10 +131,20 @@ export function createGitHubOwnerCommitSource(options: {
   token?: string | undefined;
   /** Paths searched for the approval_reference decision record. */
   decisionRecordPaths?: ReadonlyArray<string>;
+  /**
+   * Page size for paginated list endpoints (GitHub allows 1..100; the
+   * default is 100). Completeness checks use this value: a full page
+   * with no `Link` rel="next" is an unresolvable completeness state.
+   */
+  perPage?: number;
   fetchImpl?: typeof fetch;
 }): D6OwnerCommitSource {
   const api = (options.apiBase ?? "https://api.github.com").replace(/\/$/, "");
   const doFetch = options.fetchImpl ?? fetch;
+  const perPage = options.perPage ?? 100;
+  if (!Number.isInteger(perPage) || perPage < 1 || perPage > 100) {
+    throw new Error(`perPage must be an integer in 1..100 (got ${perPage})`);
+  }
   const recordPaths = options.decisionRecordPaths ?? ["docs/specs/D6_Owner_Decision_Record.md"];
   const headers: Record<string, string> = {
     Accept: "application/vnd.github+json",
@@ -173,6 +183,53 @@ export function createGitHubOwnerCommitSource(options: {
     if (linkHeader === null) return null;
     const m = /<([^>]+)>;\s*rel="next"/.exec(linkHeader);
     return m === null ? null : (m[1] as string);
+  }
+
+  /**
+   * GET a paginated list endpoint and follow EVERY `Link` rel="next"
+   * page, returning the complete concatenated array. FAIL CLOSED ON
+   * COMPLETENESS: a page at the per-page cap with no next link (header
+   * missing/stripped), a non-array payload, or pagination exceeding 50
+   * pages all throw `VerificationUnavailableError` — a truncated list is
+   * never returned to the verification procedure.
+   */
+  async function getJsonAllPages(urlOrPath: string): Promise<Array<Record<string, unknown>>> {
+    let url = urlOrPath;
+    const out: Array<Record<string, unknown>> = [];
+    let pages = 0;
+    for (;;) {
+      pages++;
+      if (pages > 50) {
+        throw new VerificationUnavailableError(
+          new Error(
+            `GET ${urlOrPath}: pagination exceeded 50 pages — result completeness cannot be established; fail closed`,
+          ),
+        );
+      }
+      const { data, linkHeader } = await getJsonWithRes<unknown>(url);
+      if (!Array.isArray(data)) {
+        throw new VerificationUnavailableError(
+          new Error(
+            `GET ${urlOrPath}: expected a JSON array payload — result completeness cannot be established; fail closed`,
+          ),
+        );
+      }
+      const pageItems = data as Array<Record<string, unknown>>;
+      out.push(...pageItems);
+      const next = nextPageUrl(linkHeader);
+      if (next !== null) {
+        url = next;
+        continue;
+      }
+      if (pageItems.length >= perPage) {
+        throw new VerificationUnavailableError(
+          new Error(
+            `GET ${urlOrPath}: a full ${perPage}-item page arrived with no pagination link — result completeness cannot be established; fail closed`,
+          ),
+        );
+      }
+      return out;
+    }
   }
 
   return {
@@ -274,14 +331,22 @@ export function createGitHubOwnerCommitSource(options: {
       // id — never by assuming API ordering) must be APPROVED; a stale
       // approval followed by a change request is NOT an approval. Only
       // such effective approvals are returned here.
+      //
+      // PAGINATION: both the associated-PR lookup and each PR's review
+      // list are paginated endpoints (default 30, max 100 per page).
+      // EVERY page of both is followed via the Link header
+      // (getJsonAllPages); otherwise an owner's later CHANGES_REQUESTED
+      // on a subsequent page could be missed and a stale page-1 approval
+      // would still authorize the commit. Completeness is fail-closed
+      // (see getJsonAllPages).
       const DECISION_STATES = new Set(["APPROVED", "CHANGES_REQUESTED", "DISMISSED"]);
-      const pulls = await getJson<Array<Record<string, unknown>>>(
-        `/repos/${options.repo}/commits/${commitSha}/pulls`,
+      const pulls = await getJsonAllPages(
+        `/repos/${options.repo}/commits/${commitSha}/pulls?per_page=${perPage}`,
       );
       const out: Array<D6ApprovingReview> = [];
       for (const pr of pulls) {
-        const reviews = await getJson<Array<Record<string, unknown>>>(
-          `/repos/${options.repo}/pulls/${pr.number as number}/reviews`,
+        const reviews = await getJsonAllPages(
+          `/repos/${options.repo}/pulls/${pr.number as number}/reviews?per_page=${perPage}`,
         );
         interface LatestReview {
           state: string;
