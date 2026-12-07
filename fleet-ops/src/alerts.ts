@@ -58,19 +58,27 @@ export class ConsoleAlertSink implements AlertSink {
 export class JsonlAlertSink implements AlertSink {
   private readonly lines: string[] = [];
 
-  constructor(private readonly append: (line: string) => void = () => {}) {}
+  constructor(
+    private readonly append: (line: string) => void = () => {},
+    private readonly maxInMemoryLines: number = 1000,
+  ) {}
 
   /** Wire a real file appender writing to `filePath` (created on demand). */
   static toFile(filePath: string): JsonlAlertSink {
     return new JsonlAlertSink((line) => {
       mkdirSync(filePath.replace(/[/\\][^/\\]+$/, ""), { recursive: true });
       appendFileSync(filePath, `${line}\n`);
-    });
+    }, 0);
   }
 
   deliver(alert: Alert): void {
     const line = JSON.stringify(alert);
-    this.lines.push(line);
+    if (this.maxInMemoryLines > 0) {
+      if (this.lines.length >= this.maxInMemoryLines) {
+        this.lines.shift();
+      }
+      this.lines.push(line);
+    }
     try {
       this.append(line);
     } catch {
@@ -91,7 +99,18 @@ export class WebhookAlertSink implements AlertSink {
   constructor(
     private readonly url: string,
     private readonly fetchImpl: typeof fetch = (...args) => fetch(...args),
-  ) {}
+    private readonly timeoutMs: number = 10_000,
+  ) {
+    let parsed: URL;
+    try {
+      parsed = new URL(url);
+    } catch {
+      throw new Error("WebhookAlertSink: invalid webhook URL");
+    }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      throw new Error(`WebhookAlertSink: unsupported URL protocol ${parsed.protocol}`);
+    }
+  }
 
   async deliver(alert: Alert): Promise<void> {
     try {
@@ -99,6 +118,7 @@ export class WebhookAlertSink implements AlertSink {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ kind: "graveyield-alert", ...alert }),
+        signal: AbortSignal.timeout(this.timeoutMs),
       });
       if (!response.ok) {
         this.lastError = `webhook responded ${response.status}`;

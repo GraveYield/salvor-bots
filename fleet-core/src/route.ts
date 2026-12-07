@@ -130,12 +130,31 @@ export class JupiterV6RouteAdapter implements RouteAdapter {
       );
     }
     const quoteBody = (await quoteRes.json()) as {
+      inputMint?: string;
+      outputMint?: string;
       inAmount?: string;
       outAmount?: string;
       slippageBps?: number;
     };
-    if (typeof quoteBody.inAmount !== "string" || typeof quoteBody.outAmount !== "string") {
-      throw new RouteError("malformed-response", "quote response missing inAmount/outAmount");
+    if (
+      typeof quoteBody.inAmount !== "string" ||
+      typeof quoteBody.outAmount !== "string" ||
+      !/^[0-9]+$/.test(quoteBody.inAmount) ||
+      !/^[0-9]+$/.test(quoteBody.outAmount)
+    ) {
+      throw new RouteError(
+        "malformed-response",
+        "quote response missing valid integer inAmount/outAmount",
+      );
+    }
+    if (quoteBody.inputMint !== undefined && quoteBody.inputMint !== req.inputMint.toBase58()) {
+      throw new RouteError("malformed-response", "quote response inputMint does not match request");
+    }
+    if (quoteBody.outputMint !== undefined && quoteBody.outputMint !== req.outputMint.toBase58()) {
+      throw new RouteError(
+        "malformed-response",
+        "quote response outputMint does not match request",
+      );
     }
 
     // Assemble the swap instruction for the vault authority.
@@ -158,6 +177,7 @@ export class JupiterV6RouteAdapter implements RouteAdapter {
     }
     const swapBody = (await swapRes.json()) as {
       swapInstruction?: {
+        programId?: string;
         data?: string;
         accounts?: Array<{ pubkey: string; isSigner: boolean; isWritable: boolean }>;
       };
@@ -167,6 +187,15 @@ export class JupiterV6RouteAdapter implements RouteAdapter {
       throw new RouteError(
         "malformed-response",
         "swap response missing swapInstruction.data/accounts",
+      );
+    }
+    if (
+      ix.programId !== undefined &&
+      ix.programId !== "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4"
+    ) {
+      throw new RouteError(
+        "malformed-response",
+        `swapInstruction.programId is not Jupiter v6 (${ix.programId})`,
       );
     }
     return {
@@ -193,8 +222,16 @@ export class JupiterV6RouteAdapter implements RouteAdapter {
       return await fetchImpl(url, { ...init, signal: ctrl.signal });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes("abort"))
-        throw new RouteError("endpoint-unavailable", `route endpoint timed out: ${url}`);
+      if (msg.includes("abort")) {
+        let safeUrl = "<redacted>";
+        try {
+          const parsed = new URL(url);
+          safeUrl = `${parsed.origin}${parsed.pathname}`;
+        } catch {
+          // keep redacted
+        }
+        throw new RouteError("endpoint-unavailable", `route endpoint timed out: ${safeUrl}`);
+      }
       throw new RouteError("endpoint-unavailable", `route endpoint unreachable: ${msg}`);
     } finally {
       clearTimeout(timer);
