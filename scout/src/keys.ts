@@ -91,8 +91,9 @@ export async function loadSalvorKeypair(raw: string, what = "SALVOR_KEYPAIR"): P
   try {
     parsed = JSON.parse(readFileSync(raw, "utf8")) as unknown;
   } catch (err) {
+    const code = (err as NodeJS.ErrnoException | null)?.code;
     throw new Error(
-      `${what}: not valid base58 key material and could not read as a keypair file (${raw}): ${String(err)}`,
+      `${what}: not valid base58 key material and could not read as a keypair file (len=${raw.length}${code ? `, code=${code}` : ""})`,
     );
   }
   if (!Array.isArray(parsed) || !parsed.every((n) => typeof n === "number")) {

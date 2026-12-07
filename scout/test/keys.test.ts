@@ -98,4 +98,17 @@ describe("loadSalvorKeypair", () => {
       /32 \(seed\) or 64/,
     );
   });
+
+  test("never leaks raw secret material in error message on malformed input", async () => {
+    const fakeSecret = "[1,2,3,4,5,SUPER_SECRET_KEY_MATERIAL_DO_NOT_LOG]";
+    await assert.rejects(
+      () => loadSalvorKeypair(fakeSecret, "SALVOR_KEYPAIR"),
+      (err: unknown) => {
+        assert.ok(err instanceof Error);
+        assert.equal(err.message.includes("SUPER_SECRET_KEY_MATERIAL"), false);
+        assert.equal(err.message.includes(fakeSecret), false);
+        return true;
+      },
+    );
+  });
 });
