@@ -142,13 +142,19 @@ export class JupiterV6RouteAdapter implements RouteAdapter {
       !/^[0-9]+$/.test(quoteBody.inAmount) ||
       !/^[0-9]+$/.test(quoteBody.outAmount)
     ) {
-      throw new RouteError("malformed-response", "quote response missing valid integer inAmount/outAmount");
+      throw new RouteError(
+        "malformed-response",
+        "quote response missing valid integer inAmount/outAmount",
+      );
     }
     if (quoteBody.inputMint !== undefined && quoteBody.inputMint !== req.inputMint.toBase58()) {
       throw new RouteError("malformed-response", "quote response inputMint does not match request");
     }
     if (quoteBody.outputMint !== undefined && quoteBody.outputMint !== req.outputMint.toBase58()) {
-      throw new RouteError("malformed-response", "quote response outputMint does not match request");
+      throw new RouteError(
+        "malformed-response",
+        "quote response outputMint does not match request",
+      );
     }
 
     // Assemble the swap instruction for the vault authority.
