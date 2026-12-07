@@ -387,7 +387,7 @@ export function redactRpcSecrets(text: string, rpcUrl: string): string {
     out = out.split(rpcUrl).join("[redacted-rpc-url]");
   }
   // Defense in depth: `scheme://user:password@host...` → `scheme://[redacted]@host...`
-  out = out.replace(/(https?|ws|wss):\/\/[^\s/@]+:[^\s/@]+@/gi, "$1://[redacted-credentials]@");
+  out = out.replace(/(https?|ws|wss):\/\/[^\s/@:]+:[^\s/@]+@/gi, "$1://[redacted-credentials]@");
   return out;
 }
 
