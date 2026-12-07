@@ -30,6 +30,7 @@ import {
   ClaimsSnapshotterError,
   RustCliClaimsSnapshotter,
   parseClaimsArtifactJson,
+  redactRpcSecrets,
   snapshotterConfigFromEnv,
   verifyClaimsArtifact,
   verifySinkLedgerBinding,
@@ -865,5 +866,22 @@ describe("verifySinkLedgerBinding (pre-run governed input gate)", () => {
       () => verifySinkLedgerBinding(foreignMint.bytes, request()),
       (e: ClaimsSnapshotterError) => e.category === "sink-ledger-mismatch",
     );
+  });
+});
+
+describe("redactRpcSecrets — ReDoS resistance", () => {
+  test("redacts userinfo credentials and handles adversarial repeated delimiters in linear time", () => {
+    const redacted = redactRpcSecrets(
+      "failed on wss://svc:sup3rs3cret@rpc.example/ws",
+      "https://other.example",
+    );
+    assert.equal(redacted, "failed on wss://[redacted-credentials]@rpc.example/ws");
+
+    const t0 = performance.now();
+    const adversarial = `ws://${"!:".repeat(25_000)}`;
+    const out = redactRpcSecrets(adversarial, "");
+    const elapsedMs = performance.now() - t0;
+    assert.equal(out, adversarial);
+    assert.ok(elapsedMs < 200, `expected linear-time execution, took ${elapsedMs.toFixed(1)} ms`);
   });
 });
