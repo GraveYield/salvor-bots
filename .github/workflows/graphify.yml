@@ -7,12 +7,17 @@ on:
       - "graphify-out/**"
   workflow_dispatch:
 
-permissions:
-  contents: write
+permissions: {}
+
+concurrency:
+  group: graphify-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-graph:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -30,8 +35,9 @@ jobs:
           if [ -f graphify-out/graph.json ]; then
             graphify update . --force
           else
-            graphify extract .
+            graphify extract . --code-only
           fi
+          graphify cluster-only . --no-viz --no-label
 
       - name: Commit updated graph artifacts
         run: |
