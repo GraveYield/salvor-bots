@@ -30,22 +30,13 @@ the three legs sum to the total; each leg matches its 40/40/20 share
 chain. Verdicts: `receipt-verified`, `receipt-anomaly`,
 `receipt-missing`, `chain-unreadable`.
 
-## D6-0 — configuration and verifiable inventory contract
+## D6-0 — configuration and verifiable inventory contract (consolidated)
 
-The `src/d6/` modules implement the first bounded D6 step (spec
-§18.1 PR 1): the `GY_D6_*` configuration schema (both program-id
-identities, §10), the strict `gy.d6-salvor-inventory.v1` schema with
-its mandatory completeness attestation (§7.1–§7.3), and the
-owner-commit verification loader (§7.2) that fails closed unless an
-allowlisted owner's verified commit (or exact-SHA-bound approving
-review) introduced the inventory with a matching pinned digest. The
-inventory file itself is intentionally absent pending the owner's
-verified commit — an absent or unverified inventory is never reported
-as coverage, and wallet addresses are exposed only through
-`assertUsableForObservation` on an approved verification. Full
-behavior, fail-closed conditions, and the outstanding owner-supplied
-values (D6-OD-14 allowlist, digest pin, repo coordinates) are
-documented in [`docs/D6-0_CONFIGURATION_AND_INVENTORY.md`](../docs/D6-0_CONFIGURATION_AND_INVENTORY.md).
+Under Track 2 / B1 (`DEF-5`), the duplicated `src/d6/` contract modules
+previously housed here were retired in favor of the single canonical
+D6-0…D6-5 home in `GraveYield/graveyield-console` (`src/lib/gy/d6/` and
+`docs/d6-monitoring.md`) per GY-D6-SPEC-002 §15.1 and §15.3. See
+[`docs/D6-0_CONFIGURATION_AND_INVENTORY.md`](../docs/D6-0_CONFIGURATION_AND_INVENTORY.md).
 
 
 ## Test commands
