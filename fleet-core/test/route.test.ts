@@ -80,13 +80,13 @@ describe("JupiterV6RouteAdapter (mocked fetch)", () => {
     return { impl, seen };
   }
 
-  test("happy path: quote then swap, verbatim data + accounts, base64 data decoded", async () => {
-    const { impl } = mockFetch([
+  test("happy path: quote then swap-instructions, verbatim data + accounts, base64 data decoded", async () => {
+    const { impl, seen } = mockFetch([
       { ok: true, status: 200, json: quoteBody },
       { ok: true, status: 200, json: swapBody },
     ]);
     const adapter = new JupiterV6RouteAdapter({
-      baseUrl: "https://fake.jup",
+      baseUrl: "https://fake.jup/",
       fetchImpl: impl as typeof fetch,
     });
     const q = await adapter.quote(REQ);
@@ -95,6 +95,46 @@ describe("JupiterV6RouteAdapter (mocked fetch)", () => {
     assert.deepEqual([...q.routeData], [1, 2, 3, 4]);
     assert.equal(q.routeAccounts.length, 2);
     assert.ok(q.routeAccounts.some((a) => a.pubkey.equals(VAULT_WSOL_ATA)));
+    assert.ok(seen[0]?.startsWith("https://fake.jup/quote?"));
+    assert.ok(seen[0]?.includes("asLegacyTransaction=true"));
+    assert.equal(seen[1], "https://fake.jup/swap-instructions");
+  });
+
+  test("rejects invalid base64 swapInstruction.data and invalid account pubkeys", async () => {
+    const badB64 = mockFetch([
+      { ok: true, status: 200, json: quoteBody },
+      { ok: true, status: 200, json: { swapInstruction: { data: "not!base64!", accounts: [] } } },
+    ]);
+    const a1 = new JupiterV6RouteAdapter({
+      baseUrl: "https://fake.jup",
+      fetchImpl: badB64.impl as typeof fetch,
+    });
+    await assert.rejects(
+      () => a1.quote(REQ),
+      (err: unknown) => err instanceof RouteError && err.reason === "malformed-response",
+    );
+
+    const badKey = mockFetch([
+      { ok: true, status: 200, json: quoteBody },
+      {
+        ok: true,
+        status: 200,
+        json: {
+          swapInstruction: {
+            data: Buffer.from([1, 2]).toString("base64"),
+            accounts: [{ pubkey: "invalid-key", isSigner: false, isWritable: true }],
+          },
+        },
+      },
+    ]);
+    const a2 = new JupiterV6RouteAdapter({
+      baseUrl: "https://fake.jup",
+      fetchImpl: badKey.impl as typeof fetch,
+    });
+    await assert.rejects(
+      () => a2.quote(REQ),
+      (err: unknown) => err instanceof RouteError && err.reason === "malformed-response",
+    );
   });
 
   test("quote 400 → RouteError(no-route); endpoint 500 → RouteError(endpoint-error)", async () => {
@@ -215,6 +255,40 @@ describe("validateRouteForSalvage", () => {
         vaultWsolAta: VAULT_WSOL_ATA,
       }) ?? "",
       /WSOL destination/,
+    );
+  });
+
+  test("empty routeData and forbidden vault custody accounts are rejected", () => {
+    const emptyData = fakeRouteQuote({ ...GOOD, routeData: new Uint8Array(0) });
+    assert.match(
+      validateRouteForSalvage(emptyData, {
+        inputMint: MEME,
+        outputMint: WSOL,
+        expectedOutLamports: 1n,
+        vaultAuthority: VAULT_AUTH,
+        vaultWsolAta: VAULT_WSOL_ATA,
+      }) ?? "",
+      /empty/,
+    );
+
+    const treasury = new PublicKey(new Uint8Array(32).fill(0x55));
+    const poisoned = fakeRouteQuote({
+      ...GOOD,
+      routeAccounts: [
+        ...GOOD.routeAccounts,
+        { pubkey: treasury, isSigner: false, isWritable: true },
+      ],
+    });
+    assert.match(
+      validateRouteForSalvage(poisoned, {
+        inputMint: MEME,
+        outputMint: WSOL,
+        expectedOutLamports: 1n,
+        vaultAuthority: VAULT_AUTH,
+        vaultWsolAta: VAULT_WSOL_ATA,
+        forbiddenAccounts: [treasury],
+      }) ?? "",
+      /forbidden/,
     );
   });
 });

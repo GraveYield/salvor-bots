@@ -40,6 +40,8 @@ export interface RouteQuote {
   quotedAtMs: number;
   /** Adapter name for attribution. */
   adapter: string;
+  /** Optional Address Lookup Tables returned by `/swap-instructions`. */
+  addressLookupTableAddresses?: ReadonlyArray<string>;
 }
 
 /** Quote request — the conversion the salvage swap leg must perform. */
@@ -85,21 +87,30 @@ export class RouteError extends Error {
   }
 }
 
+const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
 /**
- * Jupiter v6 quote/swap HTTP adapter. The endpoint contract is the
- * public Jupiter v6 shape: `GET {base}/quote?…` → { inAmount,
- * outAmount, … } and `POST {base}/swap` → { swapInstruction: { data,
- * accountKeyList } } (the assembled swap instruction for the aggregator
- * program). Operators may point `baseUrl` at any compatible gateway.
+ * Jupiter v6 quote/swap-instructions HTTP adapter. The endpoint contract is
+ * the Mainnet-compatible Jupiter v6 shape: `GET {base}/quote?…` →
+ * `{ inAmount, outAmount, … }` and `POST {base}/swap-instructions` →
+ * `{ swapInstruction: { programId, data, accounts }, addressLookupTableAddresses }`.
+ * Operators may point `baseUrl` at any compatible gateway and override
+ * `swapInstructionsPath` if a custom proxy mounts it elsewhere.
  *
- * This adapter NEVER runs in tests; it exists so the fleet's live mode
- * has a real, auditable implementation of the seam.
+ * This adapter NEVER hits external networks in tests; tests inject a mock
+ * `fetchImpl` or use `FakeRouteAdapter`.
  */
 export class JupiterV6RouteAdapter implements RouteAdapter {
   readonly name = "jupiter-v6";
   constructor(
     private readonly opts: {
       baseUrl: string;
+      /** Path for swap-instruction assembly (default `/swap-instructions`). */
+      swapInstructionsPath?: string;
+      /** Optional extra HTTP headers (e.g. gateway API key). */
+      headers?: Record<string, string>;
+      /** Request legacy-transaction-compatible routes (default `true` for CPI). */
+      asLegacyTransaction?: boolean;
       /** Injectable fetch (Node 24 global by default). */
       fetchImpl?: typeof fetch;
       /** Timeout per HTTP call (ms). */
@@ -109,13 +120,22 @@ export class JupiterV6RouteAdapter implements RouteAdapter {
 
   async quote(req: RouteQuoteRequest): Promise<RouteQuote> {
     const fetchImpl = this.opts.fetchImpl ?? fetch;
+    const base = this.opts.baseUrl.replace(/\/+$/, "");
+    const swapPath = this.opts.swapInstructionsPath ?? "/swap-instructions";
+    const normalizedSwapPath = swapPath.startsWith("/") ? swapPath : `/${swapPath}`;
+    const asLegacy = this.opts.asLegacyTransaction ?? true;
     const url =
-      `${this.opts.baseUrl}/quote?inputMint=${req.inputMint.toBase58()}` +
+      `${base}/quote?inputMint=${req.inputMint.toBase58()}` +
       `&outputMint=${req.outputMint.toBase58()}` +
       `&amount=${req.amount.toString()}` +
       `&slippageBps=${req.slippageBps}` +
-      `&onlyDirectRoutes=true&maxAccounts=64`;
-    const quoteRes = await this.call(fetchImpl, url);
+      `&onlyDirectRoutes=true&maxAccounts=64` +
+      (asLegacy ? "&asLegacyTransaction=true" : "");
+    const quoteRes = await this.call(
+      fetchImpl,
+      url,
+      this.opts.headers ? { headers: this.opts.headers } : undefined,
+    );
     if (!quoteRes.ok) {
       if (quoteRes.status === 400)
         throw new RouteError(
@@ -157,15 +177,16 @@ export class JupiterV6RouteAdapter implements RouteAdapter {
       );
     }
 
-    // Assemble the swap instruction for the vault authority.
-    const swapRes = await this.call(fetchImpl, `${this.opts.baseUrl}/swap`, {
+    // Assemble the swap instruction for the vault authority via Jupiter v6 `/swap-instructions`.
+    const swapRes = await this.call(fetchImpl, `${base}${normalizedSwapPath}`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { ...(this.opts.headers ?? {}), "content-type": "application/json" },
       body: JSON.stringify({
         quoteResponse: quoteBody,
         userPublicKey: req.authority.toBase58(),
         destinationTokenAccount: req.destinationTokenAccount.toBase58(),
         wrapAndUnwrapSol: false, // the vault manages its own WSOL ATA
+        asLegacyTransaction: asLegacy,
       }),
     });
     if (!swapRes.ok) {
@@ -181,12 +202,19 @@ export class JupiterV6RouteAdapter implements RouteAdapter {
         data?: string;
         accounts?: Array<{ pubkey: string; isSigner: boolean; isWritable: boolean }>;
       };
+      addressLookupTableAddresses?: unknown;
     };
     const ix = swapBody.swapInstruction;
     if (!ix || typeof ix.data !== "string" || !Array.isArray(ix.accounts)) {
       throw new RouteError(
         "malformed-response",
         "swap response missing swapInstruction.data/accounts",
+      );
+    }
+    if (ix.data.length === 0 || !BASE64_RE.test(ix.data)) {
+      throw new RouteError(
+        "malformed-response",
+        "swapInstruction.data is not valid non-empty base64",
       );
     }
     if (
@@ -198,20 +226,47 @@ export class JupiterV6RouteAdapter implements RouteAdapter {
         `swapInstruction.programId is not Jupiter v6 (${ix.programId})`,
       );
     }
+    const routeData = Uint8Array.from(Buffer.from(ix.data, "base64"));
+    if (routeData.length === 0) {
+      throw new RouteError("malformed-response", "swapInstruction.data decoded to empty bytes");
+    }
+    let routeAccounts: AccountMeta[];
+    try {
+      routeAccounts = ix.accounts.map((a) => {
+        if (
+          !a ||
+          typeof a.pubkey !== "string" ||
+          typeof a.isSigner !== "boolean" ||
+          typeof a.isWritable !== "boolean"
+        ) {
+          throw new Error("invalid account meta");
+        }
+        return {
+          pubkey: new PublicKey(a.pubkey),
+          isSigner: a.isSigner,
+          isWritable: a.isWritable,
+        };
+      });
+    } catch {
+      throw new RouteError(
+        "malformed-response",
+        "swapInstruction.accounts contains invalid account meta",
+      );
+    }
+    const alts = Array.isArray(swapBody.addressLookupTableAddresses)
+      ? swapBody.addressLookupTableAddresses.filter((x): x is string => typeof x === "string")
+      : undefined;
     return {
       inputMint: req.inputMint.toBase58(),
       outputMint: req.outputMint.toBase58(),
       inAmount: BigInt(quoteBody.inAmount),
       outAmount: BigInt(quoteBody.outAmount),
       slippageBps: quoteBody.slippageBps ?? req.slippageBps,
-      routeData: Uint8Array.from(Buffer.from(ix.data, "base64")),
-      routeAccounts: ix.accounts.map((a) => ({
-        pubkey: new PublicKey(a.pubkey),
-        isSigner: a.isSigner,
-        isWritable: a.isWritable,
-      })),
+      routeData,
+      routeAccounts,
       quotedAtMs: Date.now(),
       adapter: this.name,
+      ...(alts && alts.length > 0 ? { addressLookupTableAddresses: alts } : {}),
     };
   }
 
