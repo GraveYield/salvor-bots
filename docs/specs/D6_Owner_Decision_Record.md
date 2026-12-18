@@ -1,11 +1,11 @@
 # D6 Owner Decision Record — Approved Defaults and Storage Architecture
 
-**Document ID:** GY-D6-ODR-001 **v1.5**
+**Document ID:** GY-D6-ODR-001 **v1.6**
 **Status:** OWNER DECISIONS RECORDED — active record. Documentation only.
-**Date:** 2026-12-01 (UTC+8); v1.1 revision 2026-12-02 (UTC+8); v1.2 revision 2026-12-02 (UTC+8); v1.3 revision 2026-12-02 (UTC+8); v1.4 revision 2026-12-02 (UTC+8); v1.5 revision 2026-12-03 (UTC+8)
+**Date:** 2026-12-01 (UTC+8); v1.1 revision 2026-12-02 (UTC+8); v1.2 revision 2026-12-02 (UTC+8); v1.3 revision 2026-12-02 (UTC+8); v1.4 revision 2026-12-02 (UTC+8); v1.5 revision 2026-12-03 (UTC+8); v1.6 revision 2026-12-18 (UTC+8)
 **Approved baseline:** GY-D6-SPEC-002 v1.11-draft (merged via PR #10, commit `f277721f0efeeebb488875cc0a67c58b90789143` on `main`), §20 register D6-OD-1…D6-OD-33
 **Companion specification:** GY-D6-SPEC-002 v1.17-draft (`docs/specs/D6_Implementation_Specification_v1_17_draft.md`) — the current specification revision, which carries these decisions into the specification (§4.12, §4.13, §4.14, §4.15, §4.16, §4.17, §20, §20.1, §20.2, §13.1, §13.4, Appendices B.13–B.17) and registers D6-OD-34, D6-OD-35, D6-OD-36, D6-OD-37, and D6-OD-38 in its §20 register; supersedes v1.16-draft and earlier revisions (preserved unchanged)
-**Related:** DR-003 (GY-M1-OWNER-DECISIONS-001); D5 independent-revalidation design (operational acceptance **pending** — §6 below)
+**Related:** DR-003 (GY-M1-OWNER-DECISIONS-001); D5 Operational Acceptance **CLOSED 9/9** (`PASS_WITH_QUALIFICATIONS`, `OD-7`, `GraveYield/graveyield-protocol#173` `3cbdf0a`, `GY_D6_D5_ACCEPTANCE_REF=GY-D5-ACCEPTANCE-2026-12-16-49812064947`)
 **Revision note (pre-merge, same PR):** §4's OD-33 exception wording corrected per independent review of PR #11 — the correction restates the conditional, owner-recorded-only exception process already defined in the approved OD-33 default; **no decision or approved value changed.**
 **Revision note (v1.1, 2026-12-02):** §9 added — the owner's explicit authorization of the existing commit-attribution records of PR #12's seven agent-generated commits as new decision entry **D6-OD-34** (owner governance / audit-trail only). **No decision D6-OD-1…D6-OD-33 is altered**; every approved default, condition, safeguard, and qualification above is preserved verbatim.
 **Revision note (pre-merge, same PR): companion specification at v1.13-draft.** The companion-specification reference, §8, and §9.3(5) below now cite **GY-D6-SPEC-002 v1.13-draft** (committed on this branch; SHA-256-pinned `40fdbd8fa0efa3567ad5bfa9fe8a011294353ee57534eab1f8cf01f73f9f137b`, 682,485 bytes), which adds §4.13 and the §20 register's D6-OD-34 row (status **Owner Approved — Attribution Accepted**, Appendix B.13 change-log entry "D6-OD-34 registered") with all 33 existing register rows (D6-OD-1…D6-OD-33) **byte-identical to v1.12-draft**; §9.3(5) is annotated as completed accordingly. **No decision D6-OD-1…D6-OD-34 is changed and no record version bump — documentation-pointer consistency update only.**
@@ -19,6 +19,7 @@
 
 **Revision note (pre-merge documentation-accuracy correction 3, same PR, no version bump):** §10.3(5)'s provenance statement corrected — it described the two documentation commits that record D6-OD-35 (GY-D6-ODR-001 v1.2 and GY-D6-SPEC-002 v1.14-draft) as remaining “subject to future owner action”, which became obsolete when the owner subsequently authorized exactly those two commits as decision **D6-OD-36** (§11); §10.3(5) now records that this owner action has since occurred via D6-OD-36 and that no further attribution authorization is required for these commits. This is a documentation-consistency correction only: no decision D6-OD-1…D6-OD-37 is altered — D6-OD-35's authorization scope (the three commits of PR #13's reviewed head recorded in §10.1) and D6-OD-36's authorization scope (the two commits recorded in §11.1) are both unchanged; §9, §11, and §12 are byte-identical to the previous commit, and the companion specification is untouched by this correction.
 **Revision note (v1.5, 2026-12-03): §13 added — the owner's STANDING authorization of FUTURE commit attribution across GraveYield repositories as new decision entry **D6-OD-38** (owner governance / audit-trail only, effective 2026-12-03): future commits created by the owner's authorized agent in any GraveYield repository are authorized to represent the owner's identity ("sethoshi18"), recorded under the authenticated, GitHub-linked identity `sethoshi.eth <55265644+sethoshi18@users.noreply.github.com>` (author and committer identical on each commit; GitHub links the metadata to account `sethoshi18`). This is a forward-looking attribution authorization only: it grants no approver right and no allowlist entry (D6-OD-14 is NOT amended), alters no approved default, does not rewrite or re-authorize any existing commit, and leaves the scopes of D6-OD-34 (PR #12), D6-OD-35 (PR #13's three commits), D6-OD-36 (the two documentation commits recording D6-OD-35), and D6-OD-37 (PR #19's three commits) exactly as recorded. The companion-specification reference, §8, and §13.3(6) now cite **GY-D6-SPEC-002 v1.17-draft**, which registers D6-OD-38 in its §20 register. Every approved default, condition, safeguard, and qualification above is preserved verbatim.
+**Revision note (v1.6, 2026-12-18):** §14 added — Track 2 / B3 owner disposition recorded on `GY-D6-SPEC-002`, `GraveYield/salvor-bots` PR #15 (`99843f7`), and stale `GraveYield/graveyield-console` PRs #13–#14 (both already closed unmerged on 2026-11-14). Also records the verified Track 2 / B1 and B2 merge anchors (`salvor-bots` PR #38 `b9fabc6`, `graveyield-console` PR #31 `db27200`, `graveyield-console` PR #32 `0a2e61d`) and D5 9/9 Operational Acceptance closure (`GY-D5-ACCEPTANCE-2026-12-16-49812064947`). **No decision D6-OD-1…D6-OD-38 is altered**; `GY_CLAIMS_ACTIONABILITY_GATE` remains `OFF`, `OD-2` provider independence remains `UNVERIFIED` (`DR-008`), and the stranded `D-04` Salvor leaf invariant is preserved unchanged.
 
 This is the **canonical, standalone record of the GraveYield Protocol owner's D6 decisions**. It is the single source of truth for owner-decision status. The v1.17-draft specification's §20 register is the normative specification surface and must be kept consistent with this record; any future change to an owner decision is made by a new revision of both documents, never by silently editing an approved default or a historical specification version (v1.0-draft … v1.11-draft remain preserved unchanged).
 
@@ -31,6 +32,7 @@ This is the **canonical, standalone record of the GraveYield Protocol owner's D6
 **Decision 5 — PR #13 documentation-commit attribution authorized (D6-OD-36, v1.3).** The owner has explicitly authorized the two existing PR #13 commits that record decision D6-OD-35 (the GY-D6-SPEC-002 v1.14-draft registration commit `719396c644e49e7a17197f315387d48b21ec65df` and the record's own v1.2 commit `e4153db690a9cbf87a6de731e359e66bf5315380`, PR #13's reviewed head) to remain as recorded. Recorded in full in §11 below; an owner-governance and audit-trail decision only — no code change, no approval-right grant, no D6-OD-1…35 change.
 **Decision 6 — PR #19 (`GraveYield/graveyield-console`) commit attribution authorized (D6-OD-37, v1.4).** The owner has explicitly authorized the three existing commits of PR #19 of `GraveYield/graveyield-console` recorded under the identity `Z User <z@container>` to remain as recorded, as the work of the owner's authorized agent. Recorded in full in §12 below; an owner-governance and audit-trail decision only — no code change, no approval-right grant, no D6-OD-1…36 change.
 **Decision 7 — standing authorization of FUTURE commit attribution across GraveYield repositories (D6-OD-38, v1.5).** The owner has authorized future commits created by the owner's authorized agent in any GraveYield repository to represent the owner's identity ("sethoshi18"), recorded under the authenticated, GitHub-linked identity `sethoshi.eth <55265644+sethoshi18@users.noreply.github.com>`, effective 2026-12-03. Recorded in full in §13 below; an owner-governance and audit-trail decision only — no code change, no approval-right grant, no D6-OD-1…37 change.
+**Decision 8 — Track 2 / B3 disposition recorded (v1.6, 2026-12-18).** The owner has recorded disposition on `salvor-bots` PR #15 (merged `99843f7`), the `GY-D6-SPEC-002` baseline (`v1.17-draft` carrying `D6-OD-1…38`, D6-0…D6-5 closed, Track 2 B1/B2 artifacts merged), and stale `graveyield-console` PRs #13–#14 (recorded as closed unmerged). Recorded in full in §14 below; owner-governance / audit-trail record only — no code change, no approval-right grant, no D6-OD-1…38 change.
 
 ## 1. Approval table — D6-OD-1 … D6-OD-33
 
@@ -146,7 +148,7 @@ The owner's approval of the policies does not mean every actual provider, accoun
 - OD-31: each provider's rate-limit unit/window, burst allowances, and window-expiry semantics from provider documentation (D6-A-16.18 cannot pass and the §19.3 window-budget limiter has no enforceable threshold without it);
 - OD-30/§17.15: destination idempotency-key capability tests against the actual mechanism before any exactly-once claim;
 - OD-33/§19.3: the coordination mechanism, its bounds, and its independence evidence (production-activation condition (iv) stays blocked without it);
-- OD-15/§11.5: the D5 acceptance reference — pending D5's own acceptance (§6).
+- OD-15/§11.5: the D5 acceptance reference — pending D5's own acceptance (§6) *(v1.6 update, 2026-12-18: D5 Operational Acceptance CLOSED 9/9; canonical reference `GY-D5-ACCEPTANCE-2026-12-16-49812064947` recorded in §14.2)*.
 
 **Implementation and test status:** nothing is implemented — no D6 code, migration, configuration, runner, delivery machine, spool client, admission layer, archival client, or console component exists, and the §18 PR sequence has not started. All 250 acceptance tests in v1.11/v1.12 §17 are **proposed** (0 implemented, 0 executed, nothing reported as passing).
 
@@ -163,6 +165,8 @@ D5 implementation PRs having been merged is not acceptance. D5 operational accep
 7. Independent reviewer verification and sign-off.
 
 Until D5 acceptance is recorded (via `GY_D6_D5_ACCEPTANCE_REF` per D6-OD-15), D6's actionability-gate activation and sink-bearing artifact handling remain blocked. Merged PRs, green CI, mocked workflows, and synthetic runs are explicitly not acceptance evidence.
+
+**v1.6 status update (2026-12-18):** D5 Operational Acceptance **CLOSED 9/9** (`PASS_WITH_QUALIFICATIONS`, `OD-7`, `GraveYield/graveyield-protocol#173` `3cbdf0a`), establishing canonical reference `GY_D6_D5_ACCEPTANCE_REF="GY-D5-ACCEPTANCE-2026-12-16-49812064947"` (see §14.2). The original v1.0 criteria above are preserved verbatim for historical auditability; `GY_CLAIMS_ACTIONABILITY_GATE` remains `off`.
 
 ## 7. Boundaries preserved
 
@@ -357,4 +361,32 @@ The owner explicitly acknowledges, and this decision must never be read to contr
 
 *Decision 7 (D6-OD-38) recorded verbatim from the owner's standing-authorization instruction of 2026-12-03 by the owner's authorized agent; the agent's recording role is itself the subject of the owner reliance stated above.*
 
-*End of owner decision record GY-D6-ODR-001 v1.5.*
+## 14. Track 2 / B3 — Owner Disposition on `GY-D6-SPEC-002`, PR #15, and Stale PRs #13–#14
+
+**Date:** 2026-12-18 (UTC+8)
+**Governance scope:** Owner disposition and Track 2 / B3 audit-trail closure only. **No decision D6-OD-1…D6-OD-38 is modified**, D6-0…D6-5 remain closed (zero reopening), and no operational activation is performed by this entry.
+
+### 14.1 Recorded Dispositions
+
+| Item | Repository / Ref | Disposition | Verified GitHub Anchor |
+| --- | --- | --- | --- |
+| `salvor-bots` PR #15 (`GY-D6-ODR-001 v1.5` + `GY-D6-SPEC-002 v1.17-draft`, `D6-OD-38`) | `GraveYield/salvor-bots#15` (`docs/d6-odr-v1.5-standing-attribution-od-38`) | **Approved & Merged** (standing forward-looking attribution authorization `D6-OD-38`; 6 documentation header/table fixes applied in `b54cada` prior to merge) | Merge commit `99843f7de51adf71e5786309737d3b002e09e85b`, merged `2026-12-18T09:05:36Z` |
+| `GY-D6-SPEC-002` baseline | `docs/specs/D6_Implementation_Specification_v1_17_draft.md` | **Accepted as current companion specification baseline** (carries `D6-OD-1…38`; `D6-0…D6-5` contract remains closed with `graveyield-console/src/lib/gy/d6` canonical per `DEF-5` consolidation; no normative rule reopened) | Supersedes `v1.16-draft`; historical revisions preserved unchanged |
+| Stale `graveyield-console` PR #13 | `GraveYield/graveyield-console#13` (`fix/phase2-audit-corrections`) | **Closed Unmerged — Retired / Stale** (superseded by subsequent merged main history; no merge action required) | Closed `2026-11-14T13:22:51Z` (`merged=false`) |
+| Stale `graveyield-console` PR #14 | `GraveYield/graveyield-console#14` (`docs/phase2-implementation-report-v2`) | **Closed Unmerged — Retired / Stale** (superseded by subsequent merged main history; no merge action required) | Closed `2026-11-14T13:23:00Z` (`merged=false`) |
+
+### 14.2 Linked Track 2 / B1–B2 & D5 Acceptance Anchors
+
+- **D5 Operational Acceptance (`§11.5`, `D6-OD-15`):** **CLOSED 9/9** (`PASS_WITH_QUALIFICATIONS`, `OD-7`, `GraveYield/graveyield-protocol#173` `3cbdf0a`), canonical reference `GY_D6_D5_ACCEPTANCE_REF="GY-D5-ACCEPTANCE-2026-12-16-49812064947"`.
+- **Track 2 / B1 — `DEF-5` D6-0 contract consolidation:** `GraveYield/salvor-bots#38` merged (`b9fabc6b3a6e4b67b3d159098888c54ad27830fb`, `2026-12-17T19:55:42Z`); unused duplicate `monitor/src/d6/*` removed, `graveyield-console/src/lib/gy/d6` established as sole canonical home.
+- **Track 2 / B1 — `D6-A-6.10` live local-fork drill harness:** `GraveYield/graveyield-console#31` merged (`db27200d3408f8b999b74188bafebc583a82ae14`, `2026-12-17T19:54:23Z`); adds `tools/d6-a-6-10-local-fork-drill.ts` and `.github/workflows/d6-a-6-10-drill.yml` (`workflow_dispatch`).
+- **Track 2 / B2 — Owner activation input staging tool & runbook:** `GraveYield/graveyield-console#32` merged (`0a2e61d35b92b078757fe337b7065822a6e07696`, `2026-12-18T01:27:19Z`); adds `tools/d6-stage-owner-inputs.ts`, `docs/d6-owner-activation-staging.md`, and 9 staging regression tests. Owner-authored `config/d6/salvor-inventory.v1.json` remains gated on a signed owner-only commit touching `config/d6/` exclusively (`§7.2`, `D6-OD-14`).
+
+### 14.3 Preserved Non-Negotiable Boundaries
+
+- **`GY_CLAIMS_ACTIONABILITY_GATE`:** remains **`off`** (never activated by B1, B2, or B3).
+- **`OD-2` provider infrastructure independence:** remains **`UNVERIFIED`** (`DR-008`); keep `GY_D6_PROVIDER_INDEPENDENCE_REF` unset until owner-evidenced independence records exist.
+- **Stranded `D-04` Salvor leaf invariant:** preserved unchanged (Console suppression is route-side only on `GET /api/gy/claims`, never an on-chain block or Merkle-tree exclusion).
+- **Inventory commit authorship (`D6-OD-14`):** unchanged; engineering accounts remain excluded from the allowlist.
+
+*End of owner decision record GY-D6-ODR-001 v1.6.*
