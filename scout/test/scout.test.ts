@@ -238,6 +238,8 @@ describe("ScoutSalvor end-to-end (fake RPC)", () => {
     const scout = new ScoutSalvor(
       baseOptions(fake, sinks, {
         dryRun: false,
+        allowLegacyLocalC1Signing: true,
+        allowLegacyLocalC1Signing: true,
         activityOracle: ACTIVITY_ORACLE,
         launchPriceOracle: LP_ORACLE,
         operatorKeypair: OPERATOR,
@@ -290,6 +292,7 @@ describe("ScoutSalvor end-to-end (fake RPC)", () => {
     const scout = new ScoutSalvor(
       baseOptions(fake, sinks, {
         dryRun: false,
+        allowLegacyLocalC1Signing: true,
         activityOracle: ACTIVITY_ORACLE,
         launchPriceOracle: LP_ORACLE,
         operatorKeypair: OPERATOR,
@@ -349,6 +352,7 @@ describe("ScoutSalvor end-to-end (fake RPC)", () => {
     const scout = new ScoutSalvor(
       baseOptions(fake, sinks, {
         dryRun: false,
+        allowLegacyLocalC1Signing: true,
         activityOracle: ACTIVITY_ORACLE,
         launchPriceOracle: LP_ORACLE,
         operatorKeypair: OPERATOR,
@@ -384,6 +388,7 @@ describe("ScoutSalvor end-to-end (fake RPC)", () => {
     const scout = new ScoutSalvor(
       baseOptions(fake, sinks, {
         dryRun: false,
+        allowLegacyLocalC1Signing: true,
         activityOracle: ACTIVITY_ORACLE,
         launchPriceOracle: LP_ORACLE,
         operatorKeypair: OPERATOR,
@@ -415,6 +420,7 @@ describe("ScoutSalvor end-to-end (fake RPC)", () => {
     const scout = new ScoutSalvor(
       baseOptions(fake, sinks, {
         dryRun: false,
+        allowLegacyLocalC1Signing: true,
         activityOracle: ACTIVITY_ORACLE,
         launchPriceOracle: null, // ← the Scout cannot record the launch price
         operatorKeypair: OPERATOR,
@@ -442,6 +448,7 @@ describe("ScoutSalvor end-to-end (fake RPC)", () => {
     const scout = new ScoutSalvor(
       baseOptions(fake, sinks, {
         dryRun: false,
+        allowLegacyLocalC1Signing: true,
         activityOracle: ACTIVITY_ORACLE,
         launchPriceOracle: LP_ORACLE,
         operatorKeypair: OPERATOR,
@@ -470,6 +477,7 @@ describe("ScoutSalvor end-to-end (fake RPC)", () => {
     const scout = new ScoutSalvor(
       baseOptions(fake, sinks, {
         dryRun: false,
+        allowLegacyLocalC1Signing: true,
         activityOracle: ACTIVITY_ORACLE,
         launchPriceOracle: LP_ORACLE,
         operatorKeypair: OPERATOR,
@@ -511,6 +519,9 @@ describe("ScoutSalvor end-to-end (fake RPC)", () => {
       signatureScanLimit: 100,
       launchPriceMaxPages: 50,
       dryRun: false,
+      canonicalC1EvidenceDir: null,
+      activityOraclePublicKey: null,
+      allowLegacyLocalC1Signing: false,
       activityOracleKey: null,
       launchPriceOracleKey: null,
       salvorKeypair: null,

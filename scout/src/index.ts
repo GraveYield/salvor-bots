@@ -42,7 +42,23 @@ export { CandidateQueue } from "./queue.js";
 // ----- admission policy + submission -----
 export { classifyEvaluation, type EvaluationCheck, type EvaluationVerdict } from "./evaluate.js";
 export {
+  CANONICAL_C1_SCHEMA_VERSION,
+  CanonicalC1EvidenceError,
+  FileSystemCanonicalC1Provider,
+  InMemoryCanonicalC1Provider,
+  parseCanonicalC1Bundle,
+  verifyCanonicalC1Bundle,
+  type CanonicalC1Cluster,
+  type CanonicalC1EvidenceBundle,
+  type CanonicalC1EvidenceProvider,
+  type CanonicalC1PoolIdentity,
+  type CanonicalC1RejectionCode,
+  type VerifiedCanonicalC1Bundle,
+  type VerifyCanonicalC1Options,
+} from "./canonicalC1.js";
+export {
   buildPhase1Transaction,
+  buildPhase1TransactionFromCanonicalBundle,
   buildRecordLaunchPriceTransaction,
   sendBundle,
   signAttestation,

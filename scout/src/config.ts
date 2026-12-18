@@ -1,24 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Scout Salvor configuration — environment-driven with safe defaults
-// (the same convention the Phase 9 indexer established).
+// Scout Salvor configuration — environment-driven with safe defaults.
 //
-// Modes (important — the Scout's boundary is discovery + monitoring):
+// Q-05 / D-09 canonical C1 evidence modes (GY-M1-SPEC-001 §3, §7.3):
 //
+//   * Canonical mode (default): set `CANONICAL_C1_EVIDENCE_DIR` (pointing to
+//     `grave-indexer`'s `evidence/` directory) + `SALVOR_KEYPAIR` (writer/payer).
+//     Optional `ACTIVITY_ORACLE_PUBLIC_KEY` pins the expected oracle signer
+//     public key. Zero local `ACTIVITY_ORACLE_KEY` secret custody required.
+//   * Legacy local signing mode: requires explicit opt-in via
+//     `ALLOW_LEGACY_LOCAL_C1_SIGNING=true` + `ACTIVITY_ORACLE_KEY` +
+//     `SALVOR_KEYPAIR`.
 //   * `SCOUT_DRY_RUN` unset:
-//       - ACTIVITY_ORACLE_KEY present  → submission mode (phase1 txs ON)
-//       - ACTIVITY_ORACLE_KEY absent   → dry-run (discovery/monitor only)
-//   * `SCOUT_DRY_RUN=1`  → forced dry-run even with keys present.
-//   * `SCOUT_DRY_RUN=0`  → submission mode requires ACTIVITY_ORACLE_KEY +
-//     SALVOR_KEYPAIR; loadScoutConfig throws if they are missing.
-//
-// On devnet the NS-3 ProtocolConfig (assigned, DR-002; deployment pending)
-// will carry DEDICATED oracle keys: an activity oracle and a launch-price
-// oracle, registered by the governance authority via update_protocol_config
-// after initialization. Until the owner executes the NS-3 deployment and
-// the oracle registration, attestation-signed submissions against devnet
-// cannot verify — every devnet Scout run is effectively read-only, and
-// this config surfaces the mode explicitly instead of failing mid-cycle.
+//       - canonical C1 evidence dir (or opted-in legacy oracle key) present → submission mode
+//       - otherwise → dry-run (discovery/monitor only)
+//   * `SCOUT_DRY_RUN=1` → forced dry-run even with C1 source / keys present.
+//   * `SCOUT_DRY_RUN=0` → submission mode requires `SALVOR_KEYPAIR` and either
+//     `CANONICAL_C1_EVIDENCE_DIR` or (`ALLOW_LEGACY_LOCAL_C1_SIGNING=true` + `ACTIVITY_ORACLE_KEY`).
 
 import { PublicKey } from "@solana/web3.js";
 import BN from "bn.js";
@@ -60,7 +58,17 @@ export interface ScoutConfig {
   /** True when the Scout must not submit anything. */
   dryRun: boolean;
 
-  /** Base58 32-byte Ed25519 secret — absent ⇒ no phase1 submissions. */
+  /**
+   * Q-05 canonical `grave-indexer` C1 evidence directory (`evidence-<pool>.json`).
+   * Preferred C1 submission source — zero local oracle secret key required.
+   */
+  canonicalC1EvidenceDir: string | null;
+  /** Optional expected canonical C1 oracle public key (public data only). */
+  activityOraclePublicKey: PublicKey | null;
+  /** Explicit opt-in to allow legacy local C1 signing via `ACTIVITY_ORACLE_KEY` (default false). */
+  allowLegacyLocalC1Signing: boolean;
+
+  /** Base58 32-byte Ed25519 secret — legacy opt-in only (null unless `allowLegacyLocalC1Signing`). */
   activityOracleKey: string | null;
   /** Base58 32-byte Ed25519 secret — absent ⇒ pools without a LaunchPrice PDA are reported, not recorded. */
   launchPriceOracleKey: string | null;
@@ -103,12 +111,12 @@ function parseIntEnv(raw: string | undefined, fallback: number, min: number): nu
  */
 export function resolveDryRun(
   scoutDryRun: string | undefined,
-  hasActivityOracleKey: boolean,
+  hasC1SubmissionSource: boolean,
 ): boolean {
   if (scoutDryRun === "1" || scoutDryRun === "true") return true;
   if (scoutDryRun === "0" || scoutDryRun === "false") return false;
-  // Unset: submissions only make sense with an activity oracle key.
-  return !hasActivityOracleKey;
+  // Unset: submissions only make sense with a configured C1 source.
+  return !hasC1SubmissionSource;
 }
 
 /**
@@ -132,15 +140,35 @@ export function loadScoutConfig(env: NodeJS.ProcessEnv = process.env): ScoutConf
     ? new PublicKey(env.VAULT_PROGRAM_ID)
     : new PublicKey(DEVNET_VAULT_PROGRAM_ID);
 
-  const activityOracleKey = env.ACTIVITY_ORACLE_KEY ?? null;
+  const canonicalC1EvidenceDir =
+    env.CANONICAL_C1_EVIDENCE_DIR && env.CANONICAL_C1_EVIDENCE_DIR.trim() !== ""
+      ? env.CANONICAL_C1_EVIDENCE_DIR.trim()
+      : null;
+  const activityOraclePublicKey =
+    env.ACTIVITY_ORACLE_PUBLIC_KEY && env.ACTIVITY_ORACLE_PUBLIC_KEY.trim() !== ""
+      ? new PublicKey(env.ACTIVITY_ORACLE_PUBLIC_KEY.trim())
+      : null;
+  const allowLegacyLocalC1Signing = env.ALLOW_LEGACY_LOCAL_C1_SIGNING === "true";
+
+  const rawActivityOracleKey = env.ACTIVITY_ORACLE_KEY ?? null;
+  const activityOracleKey = allowLegacyLocalC1Signing ? rawActivityOracleKey : null;
   const launchPriceOracleKey = env.LAUNCH_PRICE_ORACLE_KEY ?? null;
   const salvorKeypair = env.SALVOR_KEYPAIR ?? null;
 
-  const dryRun = resolveDryRun(env.SCOUT_DRY_RUN, activityOracleKey !== null);
+  const hasC1Source = canonicalC1EvidenceDir !== null || activityOracleKey !== null;
+  const dryRun = resolveDryRun(env.SCOUT_DRY_RUN, hasC1Source);
+
   if (!dryRun) {
-    if (!activityOracleKey) {
+    if (!hasC1Source) {
+      if (rawActivityOracleKey !== null && !allowLegacyLocalC1Signing) {
+        throw new Error(
+          "SCOUT_DRY_RUN=0 rejected under Q-05: local ACTIVITY_ORACLE_KEY signing is disabled by default — " +
+            "set CANONICAL_C1_EVIDENCE_DIR (grave-indexer) or explicitly opt in with ALLOW_LEGACY_LOCAL_C1_SIGNING=true",
+        );
+      }
       throw new Error(
-        "SCOUT_DRY_RUN=0 requires ACTIVITY_ORACLE_KEY — phase1 submissions need a C1 attestation signer",
+        "SCOUT_DRY_RUN=0 requires CANONICAL_C1_EVIDENCE_DIR (preferred Q-05 path) or " +
+          "ALLOW_LEGACY_LOCAL_C1_SIGNING=true + ACTIVITY_ORACLE_KEY",
       );
     }
     if (!salvorKeypair) {
@@ -168,6 +196,9 @@ export function loadScoutConfig(env: NodeJS.ProcessEnv = process.env): ScoutConf
     signatureScanLimit: parseIntEnv(env.SIGNATURE_SCAN_LIMIT, 1_000, 1),
     launchPriceMaxPages: parseIntEnv(env.LAUNCH_PRICE_MAX_PAGES, 50, 1),
     dryRun,
+    canonicalC1EvidenceDir,
+    activityOraclePublicKey,
+    allowLegacyLocalC1Signing,
     activityOracleKey,
     launchPriceOracleKey,
     salvorKeypair,

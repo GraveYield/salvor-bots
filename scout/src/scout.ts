@@ -55,8 +55,10 @@ import { scoreCandidate } from "./scoring.js";
 import { CandidateQueue } from "./queue.js";
 import { CandidateTracker, monitorCandidate, MONITORABLE_STATES } from "./lifecycle.js";
 import { classifyEvaluation, type EvaluationCheck } from "./evaluate.js";
+import { FileSystemCanonicalC1Provider, type CanonicalC1EvidenceProvider } from "./canonicalC1.js";
 import {
   buildPhase1Transaction,
+  buildPhase1TransactionFromCanonicalBundle,
   buildRecordLaunchPriceTransaction,
   sendBundle,
   type TxSender,
@@ -84,7 +86,13 @@ export interface ScoutOptions {
   launchPriceMaxPages: number;
   /** True ⇒ never submit (discovery + evaluation + monitoring only). */
   dryRun: boolean;
-  /** Activity oracle (C1) — null ⇒ no phase1 submissions. */
+  /** Q-05 canonical `grave-indexer` C1 evidence provider (preferred; zero local oracle secret). */
+  canonicalC1Provider?: CanonicalC1EvidenceProvider | null;
+  /** Optional expected canonical C1 oracle public key (public data only). */
+  expectedActivityOraclePublicKey?: PublicKey | null;
+  /** Explicit opt-in to allow legacy local C1 signing via `activityOracle` (default false). */
+  allowLegacyLocalC1Signing?: boolean;
+  /** Legacy activity oracle (C1) — ignored unless `allowLegacyLocalC1Signing === true`. */
   activityOracle: OracleIdentity | null;
   /** Launch-price oracle (C2) — null ⇒ pools without a LaunchPrice PDA are reported, not recorded. */
   launchPriceOracle: OracleIdentity | null;
@@ -189,10 +197,17 @@ export class ScoutSalvor {
     let phase1Submitted = 0;
     let phase1Failed = 0;
 
-    // Effective mode: dry-run wins, and submission mode additionally
-    // requires both keys (belt and braces — config already validates).
+    // Effective mode: dry-run wins, and submission mode requires an operator
+    // keypair plus either a Q-05 canonical C1 evidence provider (default) or
+    // explicitly opted-in legacy local C1 signing.
+    const hasCanonicalC1 =
+      this.opts.canonicalC1Provider !== undefined && this.opts.canonicalC1Provider !== null;
+    const hasLegacyLocalC1 =
+      this.opts.allowLegacyLocalC1Signing === true && this.opts.activityOracle !== null;
     const canSubmit =
-      !this.opts.dryRun && this.opts.activityOracle !== null && this.opts.operatorKeypair !== null;
+      !this.opts.dryRun &&
+      this.opts.operatorKeypair !== null &&
+      (hasCanonicalC1 || hasLegacyLocalC1);
 
     this.emit("cycle-start", undefined, { dryRun: !canSubmit });
 
@@ -450,18 +465,40 @@ export class ScoutSalvor {
 
       // ---- C1: request on-chain evaluation (phase 1)
       try {
-        const oracle = this.opts.activityOracle as OracleIdentity;
         const operator = this.opts.operatorKeypair as Keypair;
-        const bundle = await buildPhase1Transaction({
-          connection: this.opts.connection,
-          client: this.client,
-          scannerProgramId: this.opts.scannerProgramId,
-          poolAddress,
-          lastSwapUnixTs: scored.candidate.activity.lastSwapUnixTs,
-          oracle,
-          writer: operator.publicKey,
-          fee: this.opts.fee,
-        });
+        let bundle: Awaited<ReturnType<typeof buildPhase1Transaction>>;
+        if (hasCanonicalC1 && this.opts.canonicalC1Provider) {
+          const rawCanonical = await this.opts.canonicalC1Provider.getBundleForPool(poolAddress);
+          if (rawCanonical === null) {
+            throw new Error(
+              `q05-canonical-c1-missing: no canonical grave-indexer EvidenceBundle found for pool ${poolAddress.toBase58()}`,
+            );
+          }
+          bundle = await buildPhase1TransactionFromCanonicalBundle({
+            connection: this.opts.connection,
+            client: this.client,
+            cluster: this.opts.cluster,
+            scannerProgramId: this.opts.scannerProgramId,
+            ammProgramId: scored.candidate.ammProgramId,
+            poolAddress,
+            canonicalBundle: rawCanonical,
+            expectedOraclePublicKey: this.opts.expectedActivityOraclePublicKey ?? null,
+            writer: operator.publicKey,
+            fee: this.opts.fee,
+          });
+        } else {
+          const oracle = this.opts.activityOracle as OracleIdentity;
+          bundle = await buildPhase1Transaction({
+            connection: this.opts.connection,
+            client: this.client,
+            scannerProgramId: this.opts.scannerProgramId,
+            poolAddress,
+            lastSwapUnixTs: scored.candidate.activity.lastSwapUnixTs,
+            oracle,
+            writer: operator.publicKey,
+            fee: this.opts.fee,
+          });
+        }
         const sig = await sendBundle({
           connection: this.opts.connection,
           tx: bundle.tx,
@@ -666,9 +703,15 @@ export async function buildScout(
     signatureScanLimit: config.signatureScanLimit,
     launchPriceMaxPages: config.launchPriceMaxPages,
     dryRun: config.dryRun,
-    activityOracle: config.activityOracleKey
-      ? loadOracleIdentity(config.activityOracleKey, "ACTIVITY_ORACLE_KEY")
+    canonicalC1Provider: config.canonicalC1EvidenceDir
+      ? new FileSystemCanonicalC1Provider(config.canonicalC1EvidenceDir)
       : null,
+    expectedActivityOraclePublicKey: config.activityOraclePublicKey,
+    allowLegacyLocalC1Signing: config.allowLegacyLocalC1Signing,
+    activityOracle:
+      config.allowLegacyLocalC1Signing && config.activityOracleKey
+        ? loadOracleIdentity(config.activityOracleKey, "ACTIVITY_ORACLE_KEY")
+        : null,
     launchPriceOracle: config.launchPriceOracleKey
       ? loadOracleIdentity(config.launchPriceOracleKey, "LAUNCH_PRICE_ORACLE_KEY")
       : null,
