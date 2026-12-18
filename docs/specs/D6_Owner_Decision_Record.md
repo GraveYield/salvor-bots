@@ -5,7 +5,7 @@
 **Date:** 2026-12-01 (UTC+8); v1.1 revision 2026-12-02 (UTC+8); v1.2 revision 2026-12-02 (UTC+8); v1.3 revision 2026-12-02 (UTC+8); v1.4 revision 2026-12-02 (UTC+8); v1.5 revision 2026-12-03 (UTC+8); v1.6 revision 2026-12-18 (UTC+8)
 **Approved baseline:** GY-D6-SPEC-002 v1.11-draft (merged via PR #10, commit `f277721f0efeeebb488875cc0a67c58b90789143` on `main`), §20 register D6-OD-1…D6-OD-33
 **Companion specification:** GY-D6-SPEC-002 v1.17-draft (`docs/specs/D6_Implementation_Specification_v1_17_draft.md`) — the current specification revision, which carries these decisions into the specification (§4.12, §4.13, §4.14, §4.15, §4.16, §4.17, §20, §20.1, §20.2, §13.1, §13.4, Appendices B.13–B.17) and registers D6-OD-34, D6-OD-35, D6-OD-36, D6-OD-37, and D6-OD-38 in its §20 register; supersedes v1.16-draft and earlier revisions (preserved unchanged)
-**Related:** DR-003 (GY-M1-OWNER-DECISIONS-001); D5 Operational Acceptance **CLOSED 9/9** (`PASS_WITH_QUALIFICATIONS`, `OD-7` PR #173 `3cbdf0a`, `GY_D6_D5_ACCEPTANCE_REF=GY-D5-ACCEPTANCE-2026-12-16-49812064947`)
+**Related:** DR-003 (GY-M1-OWNER-DECISIONS-001); D5 Operational Acceptance **CLOSED 9/9** (`PASS_WITH_QUALIFICATIONS`, `OD-7`, `GraveYield/graveyield-protocol#173` `3cbdf0a`, `GY_D6_D5_ACCEPTANCE_REF=GY-D5-ACCEPTANCE-2026-12-16-49812064947`)
 **Revision note (pre-merge, same PR):** §4's OD-33 exception wording corrected per independent review of PR #11 — the correction restates the conditional, owner-recorded-only exception process already defined in the approved OD-33 default; **no decision or approved value changed.**
 **Revision note (v1.1, 2026-12-02):** §9 added — the owner's explicit authorization of the existing commit-attribution records of PR #12's seven agent-generated commits as new decision entry **D6-OD-34** (owner governance / audit-trail only). **No decision D6-OD-1…D6-OD-33 is altered**; every approved default, condition, safeguard, and qualification above is preserved verbatim.
 **Revision note (pre-merge, same PR): companion specification at v1.13-draft.** The companion-specification reference, §8, and §9.3(5) below now cite **GY-D6-SPEC-002 v1.13-draft** (committed on this branch; SHA-256-pinned `40fdbd8fa0efa3567ad5bfa9fe8a011294353ee57534eab1f8cf01f73f9f137b`, 682,485 bytes), which adds §4.13 and the §20 register's D6-OD-34 row (status **Owner Approved — Attribution Accepted**, Appendix B.13 change-log entry "D6-OD-34 registered") with all 33 existing register rows (D6-OD-1…D6-OD-33) **byte-identical to v1.12-draft**; §9.3(5) is annotated as completed accordingly. **No decision D6-OD-1…D6-OD-34 is changed and no record version bump — documentation-pointer consistency update only.**
@@ -148,7 +148,7 @@ The owner's approval of the policies does not mean every actual provider, accoun
 - OD-31: each provider's rate-limit unit/window, burst allowances, and window-expiry semantics from provider documentation (D6-A-16.18 cannot pass and the §19.3 window-budget limiter has no enforceable threshold without it);
 - OD-30/§17.15: destination idempotency-key capability tests against the actual mechanism before any exactly-once claim;
 - OD-33/§19.3: the coordination mechanism, its bounds, and its independence evidence (production-activation condition (iv) stays blocked without it);
-- OD-15/§11.5: the D5 acceptance reference — pending D5's own acceptance (§6).
+- OD-15/§11.5: the D5 acceptance reference — pending D5's own acceptance (§6) *(v1.6 update, 2026-12-18: D5 Operational Acceptance CLOSED 9/9; canonical reference `GY-D5-ACCEPTANCE-2026-12-16-49812064947` recorded in §14.2)*.
 
 **Implementation and test status:** nothing is implemented — no D6 code, migration, configuration, runner, delivery machine, spool client, admission layer, archival client, or console component exists, and the §18 PR sequence has not started. All 250 acceptance tests in v1.11/v1.12 §17 are **proposed** (0 implemented, 0 executed, nothing reported as passing).
 
@@ -165,6 +165,8 @@ D5 implementation PRs having been merged is not acceptance. D5 operational accep
 7. Independent reviewer verification and sign-off.
 
 Until D5 acceptance is recorded (via `GY_D6_D5_ACCEPTANCE_REF` per D6-OD-15), D6's actionability-gate activation and sink-bearing artifact handling remain blocked. Merged PRs, green CI, mocked workflows, and synthetic runs are explicitly not acceptance evidence.
+
+**v1.6 status update (2026-12-18):** D5 Operational Acceptance **CLOSED 9/9** (`PASS_WITH_QUALIFICATIONS`, `OD-7`, `GraveYield/graveyield-protocol#173` `3cbdf0a`), establishing canonical reference `GY_D6_D5_ACCEPTANCE_REF="GY-D5-ACCEPTANCE-2026-12-16-49812064947"` (see §14.2). The original v1.0 criteria above are preserved verbatim for historical auditability; `GY_CLAIMS_ACTIONABILITY_GATE` remains `off`.
 
 ## 7. Boundaries preserved
 
@@ -375,7 +377,7 @@ The owner explicitly acknowledges, and this decision must never be read to contr
 
 ### 14.2 Linked Track 2 / B1–B2 & D5 Acceptance Anchors
 
-- **D5 Operational Acceptance (`§11.5`, `D6-OD-15`):** **CLOSED 9/9** (`PASS_WITH_QUALIFICATIONS`, `OD-7` PR #173 `3cbdf0a`), canonical reference `GY_D6_D5_ACCEPTANCE_REF="GY-D5-ACCEPTANCE-2026-12-16-49812064947"`.
+- **D5 Operational Acceptance (`§11.5`, `D6-OD-15`):** **CLOSED 9/9** (`PASS_WITH_QUALIFICATIONS`, `OD-7`, `GraveYield/graveyield-protocol#173` `3cbdf0a`), canonical reference `GY_D6_D5_ACCEPTANCE_REF="GY-D5-ACCEPTANCE-2026-12-16-49812064947"`.
 - **Track 2 / B1 — `DEF-5` D6-0 contract consolidation:** `GraveYield/salvor-bots#38` merged (`b9fabc6b3a6e4b67b3d159098888c54ad27830fb`, `2026-12-17T19:55:42Z`); unused duplicate `monitor/src/d6/*` removed, `graveyield-console/src/lib/gy/d6` established as sole canonical home.
 - **Track 2 / B1 — `D6-A-6.10` live local-fork drill harness:** `GraveYield/graveyield-console#31` merged (`db27200d3408f8b999b74188bafebc583a82ae14`, `2026-12-17T19:54:23Z`); adds `tools/d6-a-6-10-local-fork-drill.ts` and `.github/workflows/d6-a-6-10-drill.yml` (`workflow_dispatch`).
 - **Track 2 / B2 — Owner activation input staging tool & runbook:** `GraveYield/graveyield-console#32` merged (`0a2e61d35b92b078757fe337b7065822a6e07696`, `2026-12-18T01:27:19Z`); adds `tools/d6-stage-owner-inputs.ts`, `docs/d6-owner-activation-staging.md`, and 9 staging regression tests. Owner-authored `config/d6/salvor-inventory.v1.json` remains gated on a signed owner-only commit touching `config/d6/` exclusively (`§7.2`, `D6-OD-14`).
