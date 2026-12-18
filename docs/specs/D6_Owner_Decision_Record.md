@@ -1,8 +1,8 @@
 # D6 Owner Decision Record — Approved Defaults and Storage Architecture
 
-**Document ID:** GY-D6-ODR-001 **v1.4**
+**Document ID:** GY-D6-ODR-001 **v1.5**
 **Status:** OWNER DECISIONS RECORDED — active record. Documentation only.
-**Date:** 2026-12-01 (UTC+8); v1.1 revision 2026-12-02 (UTC+8); v1.2 revision 2026-12-02 (UTC+8); v1.3 revision 2026-12-02 (UTC+8); v1.4 revision 2026-12-02 (UTC+8)
+**Date:** 2026-12-01 (UTC+8); v1.1 revision 2026-12-02 (UTC+8); v1.2 revision 2026-12-02 (UTC+8); v1.3 revision 2026-12-02 (UTC+8); v1.4 revision 2026-12-02 (UTC+8); v1.5 revision 2026-12-03 (UTC+8)
 **Approved baseline:** GY-D6-SPEC-002 v1.11-draft (merged via PR #10, commit `f277721f0efeeebb488875cc0a67c58b90789143` on `main`), §20 register D6-OD-1…D6-OD-33
 **Companion specification:** GY-D6-SPEC-002 v1.17-draft (`docs/specs/D6_Implementation_Specification_v1_17_draft.md`) — the current specification revision, which carries these decisions into the specification (§4.12, §4.13, §4.14, §4.15, §4.16, §4.17, §20, §20.1, §20.2, §13.1, §13.4, Appendices B.13–B.17) and registers D6-OD-34, D6-OD-35, D6-OD-36, D6-OD-37, and D6-OD-38 in its §20 register; supersedes v1.16-draft and earlier revisions (preserved unchanged)
 **Related:** DR-003 (GY-M1-OWNER-DECISIONS-001); D5 independent-revalidation design (operational acceptance **pending** — §6 below)
