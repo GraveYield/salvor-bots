@@ -1025,6 +1025,10 @@ export function validateRouteForSalvage(
     expectedOutLamports: bigint;
     vaultAuthority: PublicKey;
     vaultWsolAta: PublicKey;
+    /** Optional vault custody/state accounts forbidden in route accounts (Phase 3 N1). */
+    forbiddenAccounts?: ReadonlyArray<PublicKey>;
+    /** Maximum route accounts permitted (default 64). */
+    maxRouteAccounts?: number;
   },
 ): string | null {
   if (quote.inputMint !== expect.inputMint.toBase58()) {
@@ -1033,8 +1037,24 @@ export function validateRouteForSalvage(
   if (quote.outputMint !== expect.outputMint.toBase58()) {
     return `route output mint ${quote.outputMint} != WSOL ${expect.outputMint.toBase58()}`;
   }
+  if (quote.routeData.length === 0) {
+    return "route instruction data is empty";
+  }
+  const maxAccounts = expect.maxRouteAccounts ?? 64;
+  if (quote.routeAccounts.length > maxAccounts) {
+    return `route account count ${quote.routeAccounts.length} exceeds max ${maxAccounts}`;
+  }
   if (quote.outAmount < expect.expectedOutLamports) {
     return `route quote out ${quote.outAmount} below the estimator's floor ${expect.expectedOutLamports}`;
+  }
+  if (expect.forbiddenAccounts && expect.forbiddenAccounts.length > 0) {
+    const forbidden = new Set(expect.forbiddenAccounts.map((k) => k.toBase58()));
+    for (const acct of quote.routeAccounts) {
+      const key = acct.pubkey.toBase58();
+      if (forbidden.has(key)) {
+        return `route accounts include forbidden vault custody/state account ${key}`;
+      }
+    }
   }
   const includesDestination = quote.routeAccounts.some(
     (a) => a.pubkey.equals(expect.vaultWsolAta) && a.isWritable,
