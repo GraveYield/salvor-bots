@@ -7,25 +7,11 @@
 //   2. `evaluate_pool_phase_1` (C1 oracle path — the on-chain evaluation
 //      request that writes the EligibilityAnchor)
 //
-// Transaction shape (instructions in order):
-//
-//   0..k   compute-budget ixs (limit then price — Charter-guarded)
-//   k+1    ed25519_program verify (the oracle attestation precompile)
-//   k+2    GraveScanner instruction (phase1 or record_launch_price)
-//
-// The precompile's `message_instruction_index` MUST equal the GraveScanner
-// instruction's ACTUAL index in the assembled transaction (the on-chain
-// validator requires `msg_ix_index == current_index` where `current_index`
-// comes from the instructions sysvar — see
-// `programs/grave-scanner/src/attestation.rs::load_instruction_pair`).
-// The SDK's convenience builders hardcode index 1 (bare [precompile, ix]
-// transactions); because the Scout prepends compute-budget instructions,
-// the precompile is built here with the dynamically computed index using
-// the SDK's underlying (parameterised) precompile builders. No SDK change.
-//
-// The Charter guard is non-negotiable: `client.computeBudgetIxs` runs the
-// SDK's charterGuard on the requested compute-unit price and throws
-// before anything reaches the network if it exceeds the on-chain ceiling.
+// Q-05 / D-09 canonical C1 path: `buildPhase1TransactionFromCanonicalBundle`
+// consumes a signed `grave-indexer` `EvidenceBundle` v1, verifies every
+// binding, Ed25519 signature, and live SlotHashes sysvar entry fail-closed,
+// and assembles `[compute…, precompile, evaluate_pool_phase_1]` with ZERO
+// local `ACTIVITY_ORACLE_KEY` secret custody.
 
 import {
   Connection,
@@ -50,6 +36,7 @@ import {
   type LaunchPriceDerivation,
 } from "@graveyield/sdk";
 
+import { verifyCanonicalC1Bundle } from "./canonicalC1.js";
 import type { FeeSettings, OracleIdentity } from "./types.js";
 
 /** Injectable transaction sender (tests replace the network call). */
@@ -113,8 +100,70 @@ export interface Phase1TxBundle {
 }
 
 /**
- * Build the (compute budget, C1 precompile, evaluate_pool_phase_1)
- * transaction. Throws on Charter-guard rejection.
+ * Q-05 canonical C1 transaction builder: verify a `grave-indexer`
+ * `EvidenceBundle` v1 (schema, 6027 echo binding, Ed25519 signature,
+ * destination/pool/oracle binding, and live SlotHashes sysvar entry) and
+ * assemble `[compute…, ed25519 precompile, evaluate_pool_phase_1]` with
+ * ZERO local oracle secret key.
+ */
+export async function buildPhase1TransactionFromCanonicalBundle(opts: {
+  connection: Connection;
+  client: GraveYieldClient;
+  cluster: "localnet" | "devnet" | "mainnet-beta";
+  scannerProgramId: PublicKey;
+  ammProgramId?: PublicKey;
+  poolAddress: PublicKey;
+  expectedBaseMint?: PublicKey | null;
+  expectedQuoteMint?: PublicKey | null;
+  canonicalBundle: unknown;
+  expectedOraclePublicKey?: PublicKey | null;
+  writer: PublicKey;
+  fee: FeeSettings;
+  verifySlotHashes?: boolean;
+}): Promise<Phase1TxBundle> {
+  const verified = await verifyCanonicalC1Bundle(opts.canonicalBundle, {
+    connection: opts.connection,
+    expectedCluster: opts.cluster,
+    expectedScannerProgramId: opts.scannerProgramId,
+    expectedAmmProgramId: opts.ammProgramId ?? RAYDIUM_V4_PROGRAM_ID,
+    expectedPoolAddress: opts.poolAddress,
+    expectedBaseMint: opts.expectedBaseMint ?? null,
+    expectedQuoteMint: opts.expectedQuoteMint ?? null,
+    expectedOraclePublicKey: opts.expectedOraclePublicKey ?? null,
+    verifySlotHashes: opts.verifySlotHashes ?? true,
+  });
+
+  const phase1Ix = buildEvaluatePoolPhase1Ix({
+    scannerProgramId: opts.scannerProgramId,
+    ammProgramId: verified.ammProgramId,
+    poolAddress: verified.poolAddress,
+    msg: verified.msg,
+    writer: opts.writer,
+  });
+
+  const computeIxs = await charterGuardedComputeIxs(opts.client, opts.fee);
+  const phase1IxIndex = computeIxs.length + 1;
+  const precompileIx = buildEd25519VerifyInstruction({
+    signature: verified.signature,
+    oraclePublicKey: verified.oraclePublicKey,
+    message: verified.msg,
+    scannerInstructionIndex: phase1IxIndex,
+    messageAddressOffset: IX_DATA_MSG_OFFSET,
+  });
+
+  const { tx } = assembleAttestedTransaction(computeIxs, precompileIx, phase1Ix);
+  return {
+    tx,
+    attestationMessage: verified.msg,
+    attestationSignature: verified.signature,
+    issuedSlot: verified.bundle.issuance.issuedSlot,
+    phase1IxIndex,
+  };
+}
+
+/**
+ * Legacy local-signing Phase 1 builder (opt-in only under Q-05).
+ * Throws on Charter-guard rejection.
  */
 export async function buildPhase1Transaction(opts: {
   connection: Connection;
@@ -128,13 +177,6 @@ export async function buildPhase1Transaction(opts: {
   writer: PublicKey;
   fee: FeeSettings;
 }): Promise<Phase1TxBundle> {
-  // Canonical (slot, hash) pairing (graveyield-protocol#116): the pair
-  // comes from ONE validated SlotHashes sysvar snapshot as a REAL entry.
-  // Never getBlock(slot).blockhash (not the sysvar entry — finding F1,
-  // 6030 on-chain), never a slot manufactured by getSlot() arithmetic
-  // (slots can be skipped). The returned slot is placed into the signed
-  // attestation message and the returned hash into the matching field —
-  // exactly the pair the on-chain verifier resolves from the same sysvar.
   const recent = await fetchRecentSlotHash(opts.connection);
   if (!recent) {
     throw new Error("no valid SlotHashes sysvar entry available — attestation cannot be anchored");
@@ -161,7 +203,6 @@ export async function buildPhase1Transaction(opts: {
 
   const computeIxs = await charterGuardedComputeIxs(opts.client, opts.fee);
 
-  // The precompile must be constructed with the phase-1 ix's FINAL index.
   const phase1IxIndex = computeIxs.length + 1;
   const precompileIx = buildEd25519VerifyInstruction({
     signature: attestationSignature,

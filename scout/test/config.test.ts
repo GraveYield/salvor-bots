@@ -98,7 +98,12 @@ describe("loadScoutConfig", () => {
 
   test("submission mode requires SALVOR_KEYPAIR", () => {
     assert.throws(
-      () => loadScoutConfig({ SCOUT_DRY_RUN: "0", ACTIVITY_ORACLE_KEY: "x" }),
+      () =>
+        loadScoutConfig({
+          SCOUT_DRY_RUN: "0",
+          ALLOW_LEGACY_LOCAL_C1_SIGNING: "true",
+          ACTIVITY_ORACLE_KEY: "x",
+        }),
       /SALVOR_KEYPAIR/,
     );
   });
