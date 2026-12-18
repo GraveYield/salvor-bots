@@ -113,6 +113,8 @@ export async function buildPhase1TransactionFromCanonicalBundle(opts: {
   scannerProgramId: PublicKey;
   ammProgramId?: PublicKey;
   poolAddress: PublicKey;
+  expectedBaseMint?: PublicKey | null;
+  expectedQuoteMint?: PublicKey | null;
   canonicalBundle: unknown;
   expectedOraclePublicKey?: PublicKey | null;
   writer: PublicKey;
@@ -125,6 +127,8 @@ export async function buildPhase1TransactionFromCanonicalBundle(opts: {
     expectedScannerProgramId: opts.scannerProgramId,
     expectedAmmProgramId: opts.ammProgramId ?? RAYDIUM_V4_PROGRAM_ID,
     expectedPoolAddress: opts.poolAddress,
+    expectedBaseMint: opts.expectedBaseMint ?? null,
+    expectedQuoteMint: opts.expectedQuoteMint ?? null,
     expectedOraclePublicKey: opts.expectedOraclePublicKey ?? null,
     verifySlotHashes: opts.verifySlotHashes ?? true,
   });

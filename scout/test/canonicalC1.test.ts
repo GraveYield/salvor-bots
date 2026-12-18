@@ -91,13 +91,14 @@ async function makeSignedCanonicalBundle(opts?: {
   cluster?: "devnet" | "mainnet-beta";
   issuedSlot?: number;
   slotHash?: Uint8Array;
+  lastSwapUnixTs?: number;
 }): Promise<{ bundle: CanonicalC1EvidenceBundle; oracle: Keypair }> {
   const oracle = opts?.oracle ?? (await Keypair.generate());
   const poolAddress = opts?.poolAddress ?? POOL;
   const cluster = opts?.cluster ?? "devnet";
   const issuedSlot = opts?.issuedSlot ?? ISSUED_SLOT;
   const slotHash = opts?.slotHash ?? hashFor(issuedSlot, 0xd4);
-  const lastSwapUnixTs = 1_700_000_000;
+  const lastSwapUnixTs = opts?.lastSwapUnixTs ?? 1_700_000_000;
 
   const msg = buildAttestationMessage({
     ammProgramId: RAYDIUM_V4_PROGRAM_ID,
@@ -285,6 +286,44 @@ describe("Q-05 canonical grave-indexer C1 evidence consumer (scout)", () => {
           SALVOR_KEYPAIR: "/tmp/salvor.json",
         }),
       /Q-05/,
+    );
+  });
+
+  test("rejects future lastSwapUnixTs (6028), zero oracle pubkey, and baseMint/quoteMint mismatch", async () => {
+    const rpc = new SlotHashesFakeRpc();
+    const future = await makeSignedCanonicalBundle({ lastSwapUnixTs: 2_000_000_000 });
+    await assert.rejects(
+      () =>
+        verifyCanonicalC1Bundle(future.bundle, {
+          connection: rpc.asConnection(),
+          expectedCluster: "devnet",
+          expectedScannerProgramId: SCANNER_ID,
+          expectedAmmProgramId: RAYDIUM_V4_PROGRAM_ID,
+          expectedPoolAddress: POOL,
+          nowUnixSeconds: 1_766_000_000,
+        }),
+      (err: unknown) => err instanceof CanonicalC1EvidenceError && err.code === "invalid-timestamp",
+    );
+
+    const { bundle } = await makeSignedCanonicalBundle();
+    const wrongMint = (await Keypair.generate()).publicKey;
+    await assert.rejects(
+      () =>
+        verifyCanonicalC1Bundle(bundle, {
+          connection: rpc.asConnection(),
+          expectedCluster: "devnet",
+          expectedScannerProgramId: SCANNER_ID,
+          expectedAmmProgramId: RAYDIUM_V4_PROGRAM_ID,
+          expectedPoolAddress: POOL,
+          expectedBaseMint: wrongMint,
+        }),
+      (err: unknown) => err instanceof CanonicalC1EvidenceError && err.code === "pool-mismatch",
+    );
+
+    bundle.attestation.oraclePublicKey = PublicKey.default.toBase58();
+    assert.throws(
+      () => parseCanonicalC1Bundle(bundle),
+      (err: unknown) => err instanceof CanonicalC1EvidenceError && err.code === "malformed-bundle",
     );
   });
 });

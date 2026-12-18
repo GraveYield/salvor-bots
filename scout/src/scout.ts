@@ -481,6 +481,8 @@ export class ScoutSalvor {
             scannerProgramId: this.opts.scannerProgramId,
             ammProgramId: scored.candidate.ammProgramId,
             poolAddress,
+            expectedBaseMint: scored.candidate.metadata.baseMint,
+            expectedQuoteMint: scored.candidate.metadata.quoteMint,
             canonicalBundle: rawCanonical,
             expectedOraclePublicKey: this.opts.expectedActivityOraclePublicKey ?? null,
             writer: operator.publicKey,

@@ -85,6 +85,7 @@ export type CanonicalC1RejectionCode =
   | "destination-mismatch"
   | "pool-mismatch"
   | "oracle-mismatch"
+  | "invalid-timestamp"
   | "slot-hash-stale"
   | "slot-hash-mismatch";
 
@@ -246,6 +247,12 @@ export function parseCanonicalC1Bundle(raw: unknown): VerifiedCanonicalC1Bundle 
     "attestation.oraclePublicKey",
     b.attestation.oraclePublicKey,
   );
+  if (oraclePublicKey.equals(PublicKey.default)) {
+    throw new CanonicalC1EvidenceError(
+      "malformed-bundle",
+      "attestation.oraclePublicKey must not be the default all-zero pubkey",
+    );
+  }
 
   if (b.discoveryFingerprint !== null && typeof b.discoveryFingerprint !== "string") {
     throw new CanonicalC1EvidenceError(
@@ -299,8 +306,12 @@ export interface VerifyCanonicalC1Options {
   expectedScannerProgramId: PublicKey;
   expectedAmmProgramId: PublicKey;
   expectedPoolAddress: PublicKey;
+  expectedBaseMint?: PublicKey | null;
+  expectedQuoteMint?: PublicKey | null;
   expectedOraclePublicKey?: PublicKey | null;
   verifySlotHashes?: boolean;
+  /** Override current unix seconds for deterministic 6028 future-timestamp checks. */
+  nowUnixSeconds?: number;
 }
 
 /**
@@ -354,6 +365,33 @@ export async function verifyCanonicalC1Bundle(
     throw new CanonicalC1EvidenceError(
       "oracle-mismatch",
       `bundle oraclePublicKey=${verified.oraclePublicKey.toBase58()} does not match expected ${opts.expectedOraclePublicKey.toBase58()}`,
+    );
+  }
+
+  if (
+    opts.expectedBaseMint &&
+    verified.bundle.poolIdentity.baseMint !== opts.expectedBaseMint.toBase58()
+  ) {
+    throw new CanonicalC1EvidenceError(
+      "pool-mismatch",
+      "canonical C1 bundle baseMint disagrees with live pool account",
+    );
+  }
+  if (
+    opts.expectedQuoteMint &&
+    verified.bundle.poolIdentity.quoteMint !== opts.expectedQuoteMint.toBase58()
+  ) {
+    throw new CanonicalC1EvidenceError(
+      "pool-mismatch",
+      "canonical C1 bundle quoteMint disagrees with live pool account",
+    );
+  }
+
+  const nowUnixSeconds = opts.nowUnixSeconds ?? Math.floor(Date.now() / 1000);
+  if (verified.bundle.activity.lastSwapUnixTs > nowUnixSeconds) {
+    throw new CanonicalC1EvidenceError(
+      "invalid-timestamp",
+      `activity.lastSwapUnixTs (${verified.bundle.activity.lastSwapUnixTs}) is in the future relative to now (${nowUnixSeconds}) (on-chain analogue: 6028)`,
     );
   }
 
