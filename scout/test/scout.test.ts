@@ -239,7 +239,6 @@ describe("ScoutSalvor end-to-end (fake RPC)", () => {
       baseOptions(fake, sinks, {
         dryRun: false,
         allowLegacyLocalC1Signing: true,
-        allowLegacyLocalC1Signing: true,
         activityOracle: ACTIVITY_ORACLE,
         launchPriceOracle: LP_ORACLE,
         operatorKeypair: OPERATOR,

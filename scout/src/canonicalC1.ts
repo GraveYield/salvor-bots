@@ -357,15 +357,19 @@ export async function verifyCanonicalC1Bundle(
     );
   }
 
-  if (
-    opts.expectedOraclePublicKey &&
-    !opts.expectedOraclePublicKey.equals(PublicKey.default) &&
-    !verified.oraclePublicKey.equals(opts.expectedOraclePublicKey)
-  ) {
-    throw new CanonicalC1EvidenceError(
-      "oracle-mismatch",
-      `bundle oraclePublicKey=${verified.oraclePublicKey.toBase58()} does not match expected ${opts.expectedOraclePublicKey.toBase58()}`,
-    );
+  if (opts.expectedOraclePublicKey) {
+    if (opts.expectedOraclePublicKey.equals(PublicKey.default)) {
+      throw new CanonicalC1EvidenceError(
+        "oracle-mismatch",
+        "expectedOraclePublicKey must not be the default all-zero pubkey",
+      );
+    }
+    if (!verified.oraclePublicKey.equals(opts.expectedOraclePublicKey)) {
+      throw new CanonicalC1EvidenceError(
+        "oracle-mismatch",
+        `bundle oraclePublicKey=${verified.oraclePublicKey.toBase58()} does not match expected ${opts.expectedOraclePublicKey.toBase58()}`,
+      );
+    }
   }
 
   if (
@@ -430,7 +434,8 @@ export class FileSystemCanonicalC1Provider implements CanonicalC1EvidenceProvide
     const candidates = [`evidence-${poolStr}.json`, `${poolStr}.json`];
     for (const filename of candidates) {
       const fullPath = resolve(this.baseDir, filename);
-      if (!fullPath.startsWith(this.baseDir + sep)) {
+      const prefix = this.baseDir.endsWith(sep) ? this.baseDir : this.baseDir + sep;
+      if (!fullPath.startsWith(prefix)) {
         throw new CanonicalC1EvidenceError("malformed-bundle", "resolved path escapes evidenceDir");
       }
       try {

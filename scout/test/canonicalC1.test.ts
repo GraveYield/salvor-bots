@@ -320,10 +320,43 @@ describe("Q-05 canonical grave-indexer C1 evidence consumer (scout)", () => {
       (err: unknown) => err instanceof CanonicalC1EvidenceError && err.code === "pool-mismatch",
     );
 
+    await assert.rejects(
+      () =>
+        verifyCanonicalC1Bundle(bundle, {
+          connection: rpc.asConnection(),
+          expectedCluster: "devnet",
+          expectedScannerProgramId: SCANNER_ID,
+          expectedAmmProgramId: RAYDIUM_V4_PROGRAM_ID,
+          expectedPoolAddress: POOL,
+          expectedOraclePublicKey: PublicKey.default,
+        }),
+      (err: unknown) => err instanceof CanonicalC1EvidenceError && err.code === "oracle-mismatch",
+    );
+
     bundle.attestation.oraclePublicKey = PublicKey.default.toBase58();
     assert.throws(
       () => parseCanonicalC1Bundle(bundle),
       (err: unknown) => err instanceof CanonicalC1EvidenceError && err.code === "malformed-bundle",
     );
+  });
+
+  test("loadScoutConfig rejects default all-zero ACTIVITY_ORACLE_PUBLIC_KEY and trims whitespace-only secret env vars", () => {
+    assert.throws(
+      () =>
+        loadScoutConfig({
+          ACTIVITY_ORACLE_PUBLIC_KEY: PublicKey.default.toBase58(),
+        }),
+      /all-zero pubkey/,
+    );
+
+    const cfg = loadScoutConfig({
+      ACTIVITY_ORACLE_KEY: "   ",
+      LAUNCH_PRICE_ORACLE_KEY: "  ",
+      SALVOR_KEYPAIR: "\t ",
+    });
+    assert.equal(cfg.activityOracleKey, null);
+    assert.equal(cfg.launchPriceOracleKey, null);
+    assert.equal(cfg.salvorKeypair, null);
+    assert.equal(cfg.dryRun, true);
   });
 });

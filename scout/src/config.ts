@@ -148,12 +148,22 @@ export function loadScoutConfig(env: NodeJS.ProcessEnv = process.env): ScoutConf
     env.ACTIVITY_ORACLE_PUBLIC_KEY && env.ACTIVITY_ORACLE_PUBLIC_KEY.trim() !== ""
       ? new PublicKey(env.ACTIVITY_ORACLE_PUBLIC_KEY.trim())
       : null;
+  if (activityOraclePublicKey && activityOraclePublicKey.equals(PublicKey.default)) {
+    throw new Error("ACTIVITY_ORACLE_PUBLIC_KEY must not be the default all-zero pubkey");
+  }
   const allowLegacyLocalC1Signing = env.ALLOW_LEGACY_LOCAL_C1_SIGNING === "true";
 
-  const rawActivityOracleKey = env.ACTIVITY_ORACLE_KEY ?? null;
+  const rawActivityOracleKey =
+    env.ACTIVITY_ORACLE_KEY && env.ACTIVITY_ORACLE_KEY.trim() !== ""
+      ? env.ACTIVITY_ORACLE_KEY.trim()
+      : null;
   const activityOracleKey = allowLegacyLocalC1Signing ? rawActivityOracleKey : null;
-  const launchPriceOracleKey = env.LAUNCH_PRICE_ORACLE_KEY ?? null;
-  const salvorKeypair = env.SALVOR_KEYPAIR ?? null;
+  const launchPriceOracleKey =
+    env.LAUNCH_PRICE_ORACLE_KEY && env.LAUNCH_PRICE_ORACLE_KEY.trim() !== ""
+      ? env.LAUNCH_PRICE_ORACLE_KEY.trim()
+      : null;
+  const salvorKeypair =
+    env.SALVOR_KEYPAIR && env.SALVOR_KEYPAIR.trim() !== "" ? env.SALVOR_KEYPAIR.trim() : null;
 
   const hasC1Source = canonicalC1EvidenceDir !== null || activityOracleKey !== null;
   const dryRun = resolveDryRun(env.SCOUT_DRY_RUN, hasC1Source);
