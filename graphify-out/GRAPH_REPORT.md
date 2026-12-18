@@ -4,12 +4,12 @@
 - cluster-only mode — file stats not available
 
 ## Summary
-- 4212 nodes · 6194 edges · 354 communities (349 shown, 5 thin omitted)
+- 4248 nodes · 6294 edges · 355 communities (351 shown, 4 thin omitted)
 - Extraction: 97% EXTRACTED · 3% INFERRED · 0% AMBIGUOUS · INFERRED: 201 edges (avg confidence: 0.92)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `a30bb548`
+- Built from commit: `c379bfca`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -17,23 +17,23 @@
 - scout.test.ts
 - snapshotter.ts
 - fleet.integration.test.ts
-- ExecutionPipeline
-- fleet-core/src/index.ts
-- fleet-core/test/helpers.ts
-- m1Sourcing.test.ts
+- strategy.ts
+- events.ts
+- pipeline.test.ts
+- raydiumV4.ts
 - with
 - package.json
+- m1Sourcing.test.ts
 - instructions.ts
-- salvageReceiptPda
-- scout/src/index.ts
+- ref_solana_web3_js
 - steps
-- .runOnce
+- ref_graveyield_sdk
 - lastSwapAttestation.ts
 - conservative/package.json
 - fleet-core/package.json
 - accountDecoders.ts
 - scout/package.json
-- snapshot.ts
+- SnapshotMerkleTree
 - pipeline.ts
 - raydiumV4Evidence.ts
 - monitor/package.json
@@ -42,7 +42,7 @@
 - devDependencies
 - sniper/package.json
 - experimental/package.json
-- reporter.ts
+- scout.ts
 - ci.yml
 - compilerOptions
 - compilerOptions
@@ -55,12 +55,12 @@
 - compilerOptions
 - compilerOptions
 - graphify.yml
-- monitor.test.ts
+- FleetEventSink
 - D6 Salvor No-Claim Monitoring — Implementation Specification
 - fleet-ops/src/cli.ts
 - D6 Salvor No-Claim Monitoring — Implementation Specification
 - GraveYieldClient
-- estimator.ts
+- ref_node_assert
 - D6 Salvor No-Claim Monitoring — Implementation Specification
 - D6 Salvor No-Claim Monitoring — Implementation Specification
 - Changelog
@@ -71,26 +71,27 @@
 - D6 Salvor No-Claim Monitoring — Implementation Specification
 - launchPriceAttestation.ts
 - D6 Salvor No-Claim Monitoring — Implementation Specification
-- pipeline.test.ts
+- salvageReceiptPda
 - 17. Acceptance test matrix
 - 17. Acceptance test matrix
 - BorshReader
-- ref_node_assert
-- CandidateQueue
+- scout/src/index.ts
+- raydiumAccounts.test.ts
 - BorshWriter
 - overrides
 - 17. Acceptance test matrix
-- ref_node_crypto
+- discriminators.ts
 - `@graveyield/sdk` — technical reference
 - 17. Acceptance test matrix
 - 17. Acceptance test matrix
-- `@graveyield/fleet-core`
-- keys.ts
+- submission.test.ts
+- InMemoryFleetStore
 - 17. Acceptance test matrix
 - 17. Acceptance test matrix
 - scripts
 - base58.ts
 - D6 Salvor No-Claim Monitoring — Implementation Specification
+- errors.ts
 - 17. Acceptance test matrix
 - .prettierrc.json
 - pnpm-workspace.yaml
@@ -396,35 +397,35 @@
 ## Import Cycles
 - None detected.
 
-## Communities (354 total, 5 thin omitted)
+## Communities (355 total, 4 thin omitted)
 
 ### Community 0 - "scout.test.ts"
-Cohesion: 0.05
-Nodes (48): MIN_EPOCH_CONFIRMATION, defaultTxSender(), installedPool(), derivedKey(), encodeAmmInfo(), encodeAnchor(), encodeCert(), encodeLaunchPriceAccount() (+40 more)
+Cohesion: 0.07
+Nodes (38): installedPool(), derivedKey(), encodeAmmInfo(), encodeAnchor(), encodeCert(), encodeLaunchPriceAccount(), encodeMint(), encodeScannerConfig() (+30 more)
 
 ### Community 1 - "snapshotter.ts"
 Cohesion: 0.11
 Nodes (21): assertHex32(), bigintEqual(), BS58_DECODE(), CLAIMS_ARTIFACT_FORMAT_VERSION, ClaimsArtifactJson, compareOwnerBytes(), DEFAULT_MAX_ARTIFACT_BYTES, DEFAULT_MAX_LOG_BYTES (+13 more)
 
 ### Community 2 - "fleet.integration.test.ts"
-Cohesion: 0.06
-Nodes (35): CONSERVATIVE_TUNABLES, ConservativeSalvor, certificationReadyEnvelope(), makeBot(), NOW(), NOW_SEC, salvageableEnvelope(), Production composition point (review finding D3-3, recorded 2026-11-27) (+27 more)
-
-### Community 3 - "ExecutionPipeline"
 Cohesion: 0.08
-Nodes (34): Added — the shared execution foundation (`@graveyield/fleet-core` v0.1.0), ConservativeConfig, ConservativeOptions, DEFAULT_RISK_CAPS, ExperimentalConfig, ExperimentalOptions, RiskCaps, What this package is (+26 more)
+Nodes (34): CONSERVATIVE_TUNABLES, ConservativeSalvor, certificationReadyEnvelope(), makeBot(), NOW(), NOW_SEC, salvageableEnvelope(), Production composition point (review finding D3-3, recorded 2026-11-27) (+26 more)
 
-### Community 4 - "fleet-core/src/index.ts"
-Cohesion: 0.07
-Nodes (27): deliveryIdOf(), describeEnvelope(), FleetOpportunityIdentity, OPPORTUNITY_ENVELOPE_VERSION, opportunityKey(), OpportunityKind, OpportunityProvenance, parseOpportunityKey() (+19 more)
-
-### Community 5 - "fleet-core/test/helpers.ts"
-Cohesion: 0.07
-Nodes (38): revalidateOpportunity(), AUTHORITY, canonicalFixtureVaultSigner(), derivedKey(), encodeAmmInfo(), encodeAnchor(), encodeCert(), encodeMarketState() (+30 more)
-
-### Community 6 - "m1Sourcing.test.ts"
+### Community 3 - "strategy.ts"
 Cohesion: 0.05
-Nodes (47): assertM1Sourcing(), assertM1SourcingForPool(), base58OrNull(), evaluateM1Sourcing(), isParsedPool(), M1SourcingAccepted, M1SourcingError, M1SourcingInput (+39 more)
+Nodes (35): Added — the shared execution foundation (`@graveyield/fleet-core` v0.1.0), ConservativeConfig, ConservativeOptions, DEFAULT_RISK_CAPS, ExperimentalConfig, ExperimentalOptions, RiskCaps, `@graveyield/fleet-core` (+27 more)
+
+### Community 4 - "events.ts"
+Cohesion: 0.10
+Nodes (25): deliveryIdOf(), describeEnvelope(), FleetOpportunityIdentity, OPPORTUNITY_ENVELOPE_VERSION, opportunityKey(), OpportunityKind, OpportunityProvenance, parseOpportunityKey() (+17 more)
+
+### Community 5 - "pipeline.test.ts"
+Cohesion: 0.07
+Nodes (39): revalidateOpportunity(), AUTHORITY, canonicalFixtureVaultSigner(), derivedKey(), encodeAmmInfo(), encodeAnchor(), encodeCert(), encodeMarketState() (+31 more)
+
+### Community 6 - "raydiumV4.ts"
+Cohesion: 0.07
+Nodes (35): assertM1Sourcing(), assertM1SourcingForPool(), base58OrNull(), evaluateM1Sourcing(), isParsedPool(), M1SourcingAccepted, M1SourcingError, M1SourcingInput (+27 more)
 
 ### Community 7 - "with"
 Cohesion: 0.05
@@ -434,25 +435,25 @@ Nodes (40): concurrency, cancel-in-progress, group, defaults, if, runs-on, steps
 Cohesion: 0.14
 Nodes (13): description, engines, node, exports, files, homepage, license, main (+5 more)
 
-### Community 9 - "instructions.ts"
-Cohesion: 0.13
-Nodes (36): writer(), buildClaimLpProceedsIx(), buildEvaluatePoolPhase1Ix(), buildEvaluatePoolPhase2Ix(), buildInvalidateAnchorIx(), buildRecordLaunchPriceIx(), buildScannerEmergencyPauseIx(), buildScannerInitializeIx() (+28 more)
+### Community 9 - "m1Sourcing.test.ts"
+Cohesion: 0.08
+Nodes (27): AUTHORITY, buildPool(), SCANNER_ID, uniquePublicKey(), VAULT_ID, encodeAmmInfo(), encodeLaunchPriceAccount(), encodeMint() (+19 more)
 
-### Community 10 - "salvageReceiptPda"
-Cohesion: 0.11
-Nodes (45): 5.2 Verified behavior facts this specification builds on, 5.2 Verified behavior facts this specification builds on, 5.2 Verified behavior facts this specification builds on, 5.2 Verified behavior facts this specification builds on, 5.2 Verified behavior facts this specification builds on, 5.2 Verified behavior facts this specification builds on, 5.2 Verified behavior facts this specification builds on, 5.2 Verified behavior facts this specification builds on (+37 more)
+### Community 10 - "instructions.ts"
+Cohesion: 0.12
+Nodes (45): writer(), buildClaimLpProceedsIx(), buildEvaluatePoolPhase1Ix(), buildEvaluatePoolPhase2Ix(), buildInvalidateAnchorIx(), buildRecordLaunchPriceIx(), buildScannerEmergencyPauseIx(), buildScannerInitializeIx() (+37 more)
 
-### Community 11 - "scout/src/index.ts"
-Cohesion: 0.10
-Nodes (42): ScoutConfig, ALL_CRITERIA_MASK, CRITERION_EPOCH_CONFIRMED, CRITERION_INACTIVITY, CRITERION_LP_NOT_BURNED, CRITERION_MIN_TVL, CRITERION_NO_LOCK, CRITERION_PRICE_COLLAPSE (+34 more)
+### Community 11 - "ref_solana_web3_js"
+Cohesion: 0.08
+Nodes (25): ALL_CRITERIA_MASK, CRITERION_EPOCH_CONFIRMED, CRITERION_INACTIVITY, CRITERION_LP_NOT_BURNED, CRITERION_MIN_TVL, CRITERION_NO_LOCK, CRITERION_PRICE_COLLAPSE, preFilterPool() (+17 more)
 
 ### Community 12 - "steps"
 Cohesion: 0.06
 Nodes (33): name, permissions, runs-on, steps, strategy, build-mode, language, jobs (+25 more)
 
-### Community 13 - ".runOnce"
-Cohesion: 0.09
-Nodes (11): Added — the Scout Salvor (`@graveyield/scout` v0.1.0), ActivityIndexer, readReserves(), readTokenMetadata(), classifyEvaluation(), CandidateTracker, monitorCandidate(), composeSinks() (+3 more)
+### Community 13 - "ref_graveyield_sdk"
+Cohesion: 0.06
+Nodes (25): Added — the Scout Salvor (`@graveyield/scout` v0.1.0), ActivityIndexer, readReserves(), readTokenMetadata(), classifyEvaluation(), EvaluationCheck, EvaluationVerdict, HARD_FAIL_CRITERIA (+17 more)
 
 ### Community 14 - "lastSwapAttestation.ts"
 Cohesion: 0.08
@@ -467,20 +468,20 @@ Cohesion: 0.07
 Nodes (37): dependencies, bn.js@^5.2.1, bs58@^6.0.0, @graveyield/sdk@workspace:*, @solana/spl-token@^0.4.6, @solana/web3.js@^3.1.1, tweetnacl@^1.0.3, description (+29 more)
 
 ### Community 17 - "accountDecoders.ts"
-Cohesion: 0.15
+Cohesion: 0.16
 Nodes (22): assertDiscriminator(), ClaimRecord, decodeClaimRecord(), decodeEligibilityAnchor(), decodeEligibilityCert(), decodeLaunchPrice(), decodePoolRegistry(), decodeSalvageReceipt() (+14 more)
 
 ### Community 18 - "scout/package.json"
 Cohesion: 0.07
 Nodes (36): bin, graveyield-scout, dependencies, bs58@^6.0.0, @graveyield/sdk@workspace:*, @solana/spl-token@^0.4.6, @solana/web3.js@^3.1.1, tweetnacl@^1.0.3 (+28 more)
 
-### Community 19 - "snapshot.ts"
-Cohesion: 0.13
-Nodes (15): Policy statement, compareBytes(), computeLeaf(), hashPair(), HolderEntry, SnapshotMerkleTree, verifyMerkleProof(), SnapshotHolder (+7 more)
+### Community 19 - "SnapshotMerkleTree"
+Cohesion: 0.16
+Nodes (11): compareBytes(), computeLeaf(), hashPair(), HolderEntry, SnapshotMerkleTree, verifyMerkleProof(), snapshotLpHolders(), entry() (+3 more)
 
 ### Community 20 - "pipeline.ts"
-Cohesion: 0.06
-Nodes (35): EconomicEstimate, FailureClass, defaultTxSender(), PreparedTransaction, SalvageContext, TxSender, validateRouteForSalvage(), planFees() (+27 more)
+Cohesion: 0.07
+Nodes (29): EconomicEstimate, FailureClass, defaultTxSender(), ExecutionPipeline, extractCustomErrorCode(), PipelineOptions, PreparedTransaction, SalvageContext (+21 more)
 
 ### Community 21 - "raydiumV4Evidence.ts"
 Cohesion: 0.08
@@ -510,9 +511,9 @@ Nodes (39): dependencies, bn.js@^5.2.1, bs58@^6.0.0, @graveyield/fleet-core@work
 Cohesion: 0.06
 Nodes (39): dependencies, bn.js@^5.2.1, bs58@^6.0.0, @graveyield/fleet-core@workspace:*, @graveyield/sdk@workspace:*, @solana/spl-token@^0.4.6, @solana/web3.js@^3.1.1, tweetnacl@^1.0.3 (+31 more)
 
-### Community 28 - "reporter.ts"
-Cohesion: 0.23
-Nodes (6): ConsoleReportSink, makeEvent(), MemoryReportSink, ReportSink, ScoutEvent, ScoutEventType
+### Community 28 - "scout.ts"
+Cohesion: 0.08
+Nodes (27): Changed, out, CanonicalC1EvidenceProvider, FileSystemCanonicalC1Provider, ScoutConfig, PreFilterThresholds, assertLen(), decodeBase58() (+19 more)
 
 ### Community 29 - "ci.yml"
 Cohesion: 0.08
@@ -543,8 +544,8 @@ Cohesion: 0.09
 Nodes (22): compilerOptions, declaration, declarationMap, esModuleInterop, exactOptionalPropertyTypes, forceConsistentCasingInFileNames, isolatedModules, lib (+14 more)
 
 ### Community 36 - "client.ts"
-Cohesion: 0.11
-Nodes (25): Fixed — SDK defects found by the fleet audit (FLEET-M0), fetchScannerProtocolConfig(), fetchVaultProtocolConfig(), SCANNER_PROTOCOL_CONFIG_DEFAULTS, VAULT_PROTOCOL_CONFIG_DEFAULTS, CertifyAndSalvageIxs, ClaimLpProceedsInput, DEVNET_SCANNER_PROGRAM_ID (+17 more)
+Cohesion: 0.10
+Nodes (28): Policy statement, fetchScannerProtocolConfig(), fetchVaultProtocolConfig(), SCANNER_PROTOCOL_CONFIG_DEFAULTS, VAULT_PROTOCOL_CONFIG_DEFAULTS, CertifyAndSalvageIxs, ClaimLpProceedsInput, DEVNET_SCANNER_PROGRAM_ID (+20 more)
 
 ### Community 37 - "compilerOptions"
 Cohesion: 0.09
@@ -562,9 +563,9 @@ Nodes (22): compilerOptions, declaration, declarationMap, esModuleInterop, exact
 Cohesion: 0.09
 Nodes (21): permissions, runs-on, steps, concurrency, cancel-in-progress, group, jobs, build-graph (+13 more)
 
-### Community 41 - "monitor.test.ts"
+### Community 41 - "FleetEventSink"
 Cohesion: 0.08
-Nodes (17): FleetEventType, makeEvent(), extractCustomErrorCode(), encodeSalvageReceipt(), EventSource, FleetMonitor, MonitorConfig, MonitorOptions (+9 more)
+Nodes (18): FanoutEventSink, FleetEventSink, FleetEventType, makeEvent(), encodeSalvageReceipt(), EventSource, FleetMonitor, MonitorConfig (+10 more)
 
 ### Community 42 - "D6 Salvor No-Claim Monitoring — Implementation Specification"
 Cohesion: 0.07
@@ -572,19 +573,19 @@ Nodes (26): 16.1 Read-only guarantees (by construction), 16.2 Threat/failure mod
 
 ### Community 43 - "fleet-ops/src/cli.ts"
 Cohesion: 0.05
-Nodes (35): Changed, JsonlEventSink, Alert, AlertManager, AlertSeverity, AlertSink, composeAlertSinks(), ConsoleAlertSink (+27 more)
+Nodes (33): Fixed, JsonlEventSink, Alert, AlertManager, AlertSeverity, AlertSink, composeAlertSinks(), ConsoleAlertSink (+25 more)
 
 ### Community 44 - "D6 Salvor No-Claim Monitoring — Implementation Specification"
 Cohesion: 0.08
 Nodes (23): 16.1 Read-only guarantees (by construction), 16.2 Threat/failure modes and responses, 16. Security and failure-mode analysis, 19.1 RPC request-volume arithmetic (F13 — computed, not estimated), 19.2 Dependencies (updated where F12/F13 add requirements), 19.3 Concurrency, burst behavior, per-second capacity, and backpressure (F13-C v1.4; rewritten by F27 v1.5; in-flight bound, window formula, and enforceable rate control corrected v1.6), 19. Operational cost and dependencies, 20.1 Owner-decision status: approved defaults vs. outstanding supply (v1.12) (+15 more)
 
 ### Community 45 - "GraveYieldClient"
-Cohesion: 0.14
-Nodes (12): Planned Development, ScannerProtocolConfig, VaultProtocolConfig, buildCertifyAndSalvage(), CertifyAndSalvageInput, CertifyAndSalvageOutput, GraveYieldClient, Phase2Input (+4 more)
-
-### Community 46 - "estimator.ts"
 Cohesion: 0.13
-Nodes (16): estimateSalvageEconomics(), EstimatorConfigInputs, EstimatorCostInputs, EstimatorPoolInputs, EstimatorPositionInputs, EstimatorRouteInputs, memecoinSideOf(), reject() (+8 more)
+Nodes (13): Planned Development, ScannerProtocolConfig, VaultProtocolConfig, buildCertifyAndSalvage(), CertifyAndSalvageInput, CertifyAndSalvageOutput, GraveYieldClient, Phase2Input (+5 more)
+
+### Community 46 - "ref_node_assert"
+Cohesion: 0.09
+Nodes (17): estimateSalvageEconomics(), EstimatorConfigInputs, EstimatorCostInputs, EstimatorPoolInputs, EstimatorPositionInputs, EstimatorRouteInputs, memecoinSideOf(), reject() (+9 more)
 
 ### Community 47 - "D6 Salvor No-Claim Monitoring — Implementation Specification"
 Cohesion: 0.09
@@ -600,7 +601,7 @@ Nodes (21): Added, Added, Added, Added — Conservative (`@graveyield/conservati
 
 ### Community 50 - "snapshotter.test.ts"
 Cohesion: 0.14
-Nodes (17): parseClaimsArtifactJson(), redactRpcSecrets(), buildSinkLedger(), AMM, freshTempDir(), holdersFixture(), key(), MINT (+9 more)
+Nodes (17): parseClaimsArtifactJson(), SnapshotterRequest, buildSinkLedger(), AMM, freshTempDir(), holdersFixture(), key(), MINT (+9 more)
 
 ### Community 51 - "updates"
 Cohesion: 0.12
@@ -619,16 +620,16 @@ Cohesion: 0.10
 Nodes (20): 16.1 Read-only guarantees (by construction), 16.2 Threat/failure modes and responses, 16. Security and failure-mode analysis, 18.1 Sequence, 18.2 Release-safety rules (F6), 18.3 Note on ordering, 18. Proposed implementation sequence and minimal PR breakdown (F6), 20. Owner decisions and approvals required before implementation (+12 more)
 
 ### Community 55 - "launchPriceAttestation.ts"
-Cohesion: 0.21
-Nodes (11): buildLaunchPriceEd25519VerifyInstruction(), buildLaunchPriceMessage(), deriveLaunchPriceV4(), LAUNCH_PRICE_IX_MIN_LEN, LAUNCH_PRICE_MSG_LEN, LAUNCH_PRICE_MSG_OFFSET, LaunchPriceAttestation, parseLaunchPriceMessage() (+3 more)
+Cohesion: 0.24
+Nodes (10): buildLaunchPriceMessage(), deriveLaunchPriceV4(), LAUNCH_PRICE_IX_MIN_LEN, LAUNCH_PRICE_MSG_LEN, LAUNCH_PRICE_MSG_OFFSET, LaunchPriceAttestation, parseLaunchPriceMessage(), readU128LE() (+2 more)
 
 ### Community 56 - "D6 Salvor No-Claim Monitoring — Implementation Specification"
 Cohesion: 0.10
 Nodes (19): 16.1 Read-only guarantees (by construction), 16.2 Threat/failure modes and responses, 16. Security and failure-mode analysis, 19.1 RPC request-volume arithmetic (F13 — computed, not estimated), 19.2 Dependencies (updated where F12/F13 add requirements), 19. Operational cost and dependencies, 20. Owner decisions and approvals required before implementation, 21.1 Out of scope (+11 more)
 
-### Community 57 - "pipeline.test.ts"
-Cohesion: 0.17
-Nodes (10): SnapshotterRequest, FIXED_SLOT, healthyRouteAdapter(), makePipeline(), NOW(), NOW_SEC, policy(), RecordingAttestationSource (+2 more)
+### Community 57 - "salvageReceiptPda"
+Cohesion: 0.32
+Nodes (21): 5.2 Verified behavior facts this specification builds on, 5.2 Verified behavior facts this specification builds on, 5.2 Verified behavior facts this specification builds on, 5.2 Verified behavior facts this specification builds on, 5.2 Verified behavior facts this specification builds on, 5.2 Verified behavior facts this specification builds on, 5.2 Verified behavior facts this specification builds on, 5.2 Verified behavior facts this specification builds on (+13 more)
 
 ### Community 58 - "17. Acceptance test matrix"
 Cohesion: 0.11
@@ -638,9 +639,13 @@ Nodes (19): 17.10 Retention lifecycle end-to-end (F21), 17.11 Freshness properti
 Cohesion: 0.11
 Nodes (19): 17.10 Retention lifecycle end-to-end (F21), 17.11 Freshness properties, common-mode staleness, provider independence (F22), 17.12 Inventory membership and claim-detection scope (F23), 17.13 Detection-to-alert latency measurement (F24), 17.14 Symmetric positive-claim-evidence matrix (F25), 17.15 Event delivery, independence, and spool durability (F12-C, v1.4), 17.16 Arithmetic, capacity envelope, and backpressure (F13-C, v1.4; factor direction and global enforcement F27-A/F27-B, v1.7), 17.17 Clock-offset measurement and latency under uncertainty (F24, v1.4) (+11 more)
 
-### Community 61 - "ref_node_assert"
+### Community 61 - "scout/src/index.ts"
 Cohesion: 0.10
-Nodes (16): main(), loadScoutConfig(), parseBigint(), parseIntEnv(), resolveDryRun(), SCOUT_SPEC_DEFAULTS, EvaluationCheck, EvaluationVerdict (+8 more)
+Nodes (28): bytesEqual(), CANONICAL_C1_SCHEMA_VERSION, CanonicalC1Cluster, CanonicalC1EvidenceBundle, CanonicalC1EvidenceError, CanonicalC1PoolIdentity, CanonicalC1RejectionCode, InMemoryCanonicalC1Provider (+20 more)
+
+### Community 62 - "raydiumAccounts.test.ts"
+Cohesion: 0.14
+Nodes (17): AMM_INFO_OFFSETS, DerivedV4Accounts, deriveV4CpiAccounts(), fetchAccount(), MARKET_STATE_OFFSETS, MissingAccountsError, readPubkey(), readU64LE() (+9 more)
 
 ### Community 64 - "overrides"
 Cohesion: 0.17
@@ -650,13 +655,13 @@ Nodes (12): @solana/web3.js, cross-spawn, minimatch, @solana/web3.js, stream-jso
 Cohesion: 0.11
 Nodes (19): 17.10 Retention lifecycle end-to-end (F21), 17.11 Freshness properties, common-mode staleness, provider independence (F22), 17.12 Inventory membership and claim-detection scope (F23), 17.13 Detection-to-alert latency measurement (F24), 17.14 Symmetric positive-claim-evidence matrix (F25), 17.15 Event delivery, independence, and spool durability (F12-C, v1.4), 17.16 Arithmetic, capacity envelope, and backpressure (F13-C, v1.4; factor direction and global enforcement F27-A/F27-B, v1.7), 17.17 Clock-offset measurement and latency under uncertainty (F24, v1.4) (+11 more)
 
-### Community 66 - "ref_node_crypto"
-Cohesion: 0.36
+### Community 66 - "discriminators.ts"
+Cohesion: 0.39
 Nodes (5): AccountDisc, accountDiscriminator(), globalDiscriminator(), ScannerIx, VaultIx
 
 ### Community 67 - "`@graveyield/sdk` — technical reference"
-Cohesion: 0.05
-Nodes (41): Installing without npm (always available), One-time setup (owner), Per-release checklist, Post-publish, Publishing `@graveyield/sdk`, Scope history, Architecture — the five-bot Salvor Fleet (Phase 11), Byte-locked conventions (+33 more)
+Cohesion: 0.06
+Nodes (31): Installing without npm (always available), One-time setup (owner), Per-release checklist, Post-publish, Publishing `@graveyield/sdk`, Scope history, Architecture — the five-bot Salvor Fleet (Phase 11), Byte-locked conventions (+23 more)
 
 ### Community 68 - "17. Acceptance test matrix"
 Cohesion: 0.11
@@ -666,13 +671,9 @@ Nodes (19): 17.10 Retention lifecycle end-to-end (F21), 17.11 Freshness properti
 Cohesion: 0.11
 Nodes (19): 17.10 Retention lifecycle end-to-end (F21), 17.11 Freshness properties, common-mode staleness, provider independence (F22), 17.12 Inventory membership and claim-detection scope (F23), 17.13 Detection-to-alert latency measurement (F24), 17.14 Symmetric positive-claim-evidence matrix (F25), 17.15 Event delivery, independence, and spool durability (F12-C, v1.4), 17.16 Arithmetic, capacity envelope, and backpressure (F13-C, v1.4; factor direction and global enforcement F27-A/F27-B, v1.7), 17.17 Clock-offset measurement and latency under uncertainty (F24, v1.4) (+11 more)
 
-### Community 70 - "`@graveyield/fleet-core`"
-Cohesion: 0.50
-Nodes (3): `@graveyield/fleet-core`, Modules, Test commands
-
-### Community 71 - "keys.ts"
-Cohesion: 0.22
-Nodes (8): out, assertLen(), decodeBase58(), keypairFromBytes(), loadOracleIdentity(), loadSalvorKeypair(), toSecretKey64(), SEED
+### Community 70 - "submission.test.ts"
+Cohesion: 0.16
+Nodes (17): assembleAttestedTransaction(), buildPhase1Transaction(), buildPhase1TransactionFromCanonicalBundle(), buildRecordLaunchPriceTransaction(), charterGuardedComputeIxs(), defaultTxSender(), Phase1TxBundle, RecordLaunchPriceTxBundle (+9 more)
 
 ### Community 72 - "17. Acceptance test matrix"
 Cohesion: 0.11
@@ -693,6 +694,10 @@ Nodes (5): ALPHABET_INDEX, decodeBase58(), decodeInstructionData(), collectV4Hit
 ### Community 76 - "D6 Salvor No-Claim Monitoring — Implementation Specification"
 Cohesion: 0.11
 Nodes (18): 16.1 Read-only guarantees (by construction), 16.2 Threat/failure modes and responses, 16. Security and failure-mode analysis, 20.1 Owner-decision status: approved defaults vs. outstanding supply (v1.12), 20.2 Canonical owner-decision record (GY-D6-ODR-001, established in v1.12; revised to v1.1 in v1.13, to v1.2 in v1.14, to v1.3 in v1.15, to v1.4 in v1.16, and to v1.5 in this revision), 20. Owner decisions and approvals required before implementation, 21.1 Out of scope, 21.2 Implementation checklist (for the implementing engineer, after approval) (+10 more)
+
+### Community 77 - "errors.ts"
+Cohesion: 0.27
+Nodes (10): Status — Phase 8 complete, assertNotGraveYieldError(), DecodedGraveYieldError, decodeGraveYieldError(), decodeGraveYieldErrorCode(), ERROR_TABLE, ErrorMeta, SdkSimulationResult (+2 more)
 
 ### Community 78 - "17. Acceptance test matrix"
 Cohesion: 0.11
@@ -977,6 +982,10 @@ Nodes (9): Appendix B — Change log (v1.0-draft → v1.1-draft, findings F1–F
 ### Community 149 - "dependencies"
 Cohesion: 0.22
 Nodes (9): dependencies, bn.js@^5.2.1, @coral-xyz/anchor@^0.32.1, @solana/spl-token@^0.4.6, @solana/web3.js@^3.1.1, bn.js, @solana/spl-token, @solana/web3.js (+1 more)
+
+### Community 150 - "RustCliClaimsSnapshotter"
+Cohesion: 0.54
+Nodes (3): Runtime invocation and configuration, redactRpcSecrets(), RustCliClaimsSnapshotter
 
 ### Community 151 - "10. Cluster, pool, and program identity controls (F10)"
 Cohesion: 0.25
@@ -1795,22 +1804,22 @@ Cohesion: 0.67
 Nodes (3): repository, type, url
 
 ## Knowledge Gaps
-- **5 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **4 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `salvageReceiptPda()` connect `salvageReceiptPda` to `D6 Salvor No-Claim Monitoring — Implementation Specification`, `D6 Salvor No-Claim Monitoring — Implementation Specification`, `D6 Salvor No-Claim Monitoring — Implementation Specification`, `instructions.ts`, `D6 Salvor No-Claim Monitoring — Implementation Specification`, `D6 Salvor No-Claim Monitoring — Implementation Specification`, `D6 Salvor No-Claim Monitoring — Implementation Specification`, `D6 Salvor No-Claim Monitoring — Implementation Specification`, `D6 Salvor No-Claim Monitoring — Implementation Specification`, `D6 Salvor No-Claim Monitoring — Implementation Specification`, `D6 Salvor No-Claim Monitoring — Implementation Specification`, `D6 Salvor No-Claim Monitoring — Implementation Specification`, `D6 Salvor No-Claim Monitoring — Implementation Specification`, `D6 Salvor No-Claim Monitoring — Implementation Specification`, `D6 Salvor No-Claim Monitoring — Implementation Specification`, `D6 Salvor No-Claim Monitoring — Implementation Specification`, `D6 Salvor No-Claim Monitoring — Implementation Specification`, `D6 Salvor No-Claim Monitoring — Implementation Specification`?**
+- **Why does `salvageReceiptPda()` connect `salvageReceiptPda` to `raydiumV4.ts`, `instructions.ts`, `D6 Salvor No-Claim Monitoring — Implementation Specification`, `D6 Salvor No-Claim Monitoring — Implementation Specification`, `D6 Salvor No-Claim Monitoring — Implementation Specification`, `D6 Salvor No-Claim Monitoring — Implementation Specification`, `D6 Salvor No-Claim Monitoring — Implementation Specification`, `D6 Salvor No-Claim Monitoring — Implementation Specification`, `D6 Salvor No-Claim Monitoring — Implementation Specification`, `D6 Salvor No-Claim Monitoring — Implementation Specification`, `D6 Salvor No-Claim Monitoring — Implementation Specification`, `D6 Salvor No-Claim Monitoring — Implementation Specification`, `D6 Salvor No-Claim Monitoring — Implementation Specification`, `D6 Salvor No-Claim Monitoring — Implementation Specification`, `D6 Salvor No-Claim Monitoring — Implementation Specification`, `D6 Salvor No-Claim Monitoring — Implementation Specification`, `D6 Salvor No-Claim Monitoring — Implementation Specification`, `D6 Salvor No-Claim Monitoring — Implementation Specification`, `D6 Salvor No-Claim Monitoring — Implementation Specification`?**
   _High betweenness centrality (0.574) - this node is a cross-community bridge._
 - **Are the 34 inferred relationships involving `salvageReceiptPda()` (e.g. with `3. Original audit findings with updated verification status` and `5.2 Verified behavior facts this specification builds on`) actually correct?**
   _`salvageReceiptPda()` has 34 INFERRED edges - model-reasoned connections that need verification._
 - **Should `scout.test.ts` be split into smaller, more focused modules?**
-  _Cohesion score 0.051759834368530024 - nodes in this community are weakly interconnected._
-- **Why does `D6 Salvor No-Claim Monitoring — Implementation Specification` connect `D6 Salvor No-Claim Monitoring — Implementation Specification` to `4. Independent review findings F1–F10 — resolutions in this revision`, `Appendix B — Change log (v1.0-draft → v1.1-draft, findings F1–F10)`, `9. RPC finality and consistency design`, `17. Acceptance test matrix`, `13. Durable storage design and data model (F4, F5)`, `15. Repository-by-repository change scope`, `1. Executive summary and scope`, `8. Claim-state model and evidence requirements`, `11. Artifact validation, stable-pointer flow, and the D5 gate`, `14. Console behavior and API enforcement`, `12. Scheduler and monitoring operations`, `18. Proposed implementation sequence and minimal PR breakdown (F6)`, `10. Cluster, pool, and program identity controls (F10)`, `7. Inventory governance specification`?**
-  _High betweenness centrality (0.076) - this node is a cross-community bridge._
+  _Cohesion score 0.06533575317604355 - nodes in this community are weakly interconnected._
+- **Why does `D6 Salvor No-Claim Monitoring — Implementation Specification` connect `D6 Salvor No-Claim Monitoring — Implementation Specification` to `17. Acceptance test matrix`, `4. Independent review findings F1–F10 — resolutions in this revision`, `Appendix B — Change log (v1.0-draft → v1.1-draft, findings F1–F10)`, `12. Scheduler and monitoring operations`, `9. RPC finality and consistency design`, `10. Cluster, pool, and program identity controls (F10)`, `8. Claim-state model and evidence requirements`, `11. Artifact validation, stable-pointer flow, and the D5 gate`, `14. Console behavior and API enforcement`, `7. Inventory governance specification`, `13. Durable storage design and data model (F4, F5)`, `15. Repository-by-repository change scope`, `1. Executive summary and scope`, `18. Proposed implementation sequence and minimal PR breakdown (F6)`, `19. Operational cost and dependencies`, `6. Proposed target architecture`?**
+  _High betweenness centrality (0.068) - this node is a cross-community bridge._
 - **Are the 4 inferred relationships involving `ExecutionPipeline` (e.g. with `D3 — Claims-Snapshot Production via the Rust Snapshotter` and `Policy statement`) actually correct?**
   _`ExecutionPipeline` has 4 INFERRED edges - model-reasoned connections that need verification._
 - **Should `snapshotter.ts` be split into smaller, more focused modules?**
   _Cohesion score 0.11462450592885376 - nodes in this community are weakly interconnected._
-- **Why does `3. Original audit findings with updated verification status` connect `D6 Salvor No-Claim Monitoring — Implementation Specification` to `salvageReceiptPda`?**
-  _High betweenness centrality (0.074) - this node is a cross-community bridge._
+- **Why does `D6 Salvor No-Claim Monitoring — Implementation Specification` connect `D6 Salvor No-Claim Monitoring — Implementation Specification` to `17. Acceptance test matrix`, `4. Independent review findings F1–F10 — resolutions in this revision`, `Appendix B — Change log (v1.0-draft → v1.1-draft, findings F1–F10)`, `12. Scheduler and monitoring operations`, `9. RPC finality and consistency design`, `10. Cluster, pool, and program identity controls (F10)`, `8. Claim-state model and evidence requirements`, `11. Artifact validation, stable-pointer flow, and the D5 gate`, `14. Console behavior and API enforcement`, `7. Inventory governance specification`, `13. Durable storage design and data model (F4, F5)`, `15. Repository-by-repository change scope`, `1. Executive summary and scope`, `18. Proposed implementation sequence and minimal PR breakdown (F6)`, `21. Explicit out-of-scope items and implementation checklist`?**
+  _High betweenness centrality (0.067) - this node is a cross-community bridge._
