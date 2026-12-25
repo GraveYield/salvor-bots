@@ -109,8 +109,10 @@ export class JupiterV6RouteAdapter implements RouteAdapter {
       swapInstructionsPath?: string;
       /** Optional extra HTTP headers (e.g. gateway API key). */
       headers?: Record<string, string>;
-      /** Request legacy-transaction-compatible routes (default `true` for CPI). */
+      /** Request legacy-transaction-compatible routes (default `false` for v0 + ALT transactions). */
       asLegacyTransaction?: boolean;
+      /** Use Jupiter shared intermediate accounts (default `true`, required by P1.4(b)). */
+      useSharedAccounts?: boolean;
       /** Injectable fetch (Node 24 global by default). */
       fetchImpl?: typeof fetch;
       /** Timeout per HTTP call (ms). */
@@ -123,7 +125,8 @@ export class JupiterV6RouteAdapter implements RouteAdapter {
     const base = this.opts.baseUrl.replace(/\/+$/, "");
     const swapPath = this.opts.swapInstructionsPath ?? "/swap-instructions";
     const normalizedSwapPath = swapPath.startsWith("/") ? swapPath : `/${swapPath}`;
-    const asLegacy = this.opts.asLegacyTransaction ?? true;
+    const asLegacy = this.opts.asLegacyTransaction ?? false;
+    const useSharedAccounts = this.opts.useSharedAccounts ?? true;
     const url =
       `${base}/quote?inputMint=${req.inputMint.toBase58()}` +
       `&outputMint=${req.outputMint.toBase58()}` +
@@ -186,6 +189,7 @@ export class JupiterV6RouteAdapter implements RouteAdapter {
         userPublicKey: req.authority.toBase58(),
         destinationTokenAccount: req.destinationTokenAccount.toBase58(),
         wrapAndUnwrapSol: false, // the vault manages its own WSOL ATA
+        useSharedAccounts,
         asLegacyTransaction: asLegacy,
       }),
     });
@@ -320,6 +324,7 @@ export function fakeRouteQuote(opts: {
   quotedAtMs?: number;
   routeData?: Uint8Array;
   routeAccounts?: ReadonlyArray<AccountMeta>;
+  addressLookupTableAddresses?: ReadonlyArray<string>;
 }): RouteQuote {
   return {
     inputMint: opts.inputMint,
@@ -331,5 +336,8 @@ export function fakeRouteQuote(opts: {
     routeAccounts: opts.routeAccounts ?? [],
     quotedAtMs: opts.quotedAtMs ?? Date.now(),
     adapter: "fake",
+    ...(opts.addressLookupTableAddresses !== undefined
+      ? { addressLookupTableAddresses: opts.addressLookupTableAddresses }
+      : {}),
   };
 }

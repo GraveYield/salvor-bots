@@ -16,7 +16,7 @@ function uniquePublicKey(): PublicKey {
 
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { PublicKey } from "@solana/web3.js";
+import { PublicKey, VersionedTransaction } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { createHash } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
@@ -30,8 +30,11 @@ import {
   RAYDIUM_V4_PROGRAM_ID,
   WSOL_MINT,
   ED25519_PROGRAM_ID,
+  SNAPSHOT_ATTESTATION_MSG_LEN,
+  SNAPSHOT_IX_MSG_OFFSET,
   vaultAuthorityPda,
   salvageReceiptPda,
+  lpHolderPoolVaultPda,
   decodeGraveYieldErrorCode,
   LastSwapEvidenceIncompleteError,
 } from "@graveyield/sdk";
@@ -77,13 +80,13 @@ function policy(overrides?: Partial<ExecutionPolicy>): ExecutionPolicy {
   };
 }
 
-/** A route whose in/out mirror the world's reserves at 4 WSOL per full memecoin reserve. */
+/** A route whose in/out mirror the world's reserves at 4 WSOL per 1M memecoin units. */
 function healthyRouteAdapter() {
   return new FakeRouteAdapter(async (req) => ({
     inputMint: req.inputMint.toBase58(),
     outputMint: req.outputMint.toBase58(),
     inAmount: req.amount,
-    outAmount: 4_000_000_000n,
+    outAmount: (req.amount * 4_000_000_000n) / 1_000_000n,
     slippageBps: req.slippageBps,
     routeData: Uint8Array.from([0xde, 0xad, 0xbe, 0xef]),
     routeAccounts: [
@@ -177,14 +180,14 @@ function salvageableEnvelope(world: ReturnType<typeof buildWorld>) {
 }
 
 describe("ExecutionPipeline — certification-ready path (dry-run)", () => {
-  test("prepares the atomic [cuLimit, cuPrice, precompile(2), phase2(3), salvage(4)] bundle with the index pinned", async () => {
+  test("prepares the atomic [cuLimit, cuPrice, c1Precompile(2), phase2(3), snapPrecompile(4), salvage(5)] v0 bundle with pins", async () => {
     const w = await buildWorld({
       wsolReserve: 5_000_000_000n,
       memecoinReserve: 1_000_000n,
       lpSupply: 10_000_000n,
       salvorLpAmount: 1_000_000n,
     });
-    const { pipeline } = makePipeline({ world: w });
+    const { pipeline, route } = makePipeline({ world: w });
     const oracle = await KeypairShim();
     const out = await pipeline.prepare({
       envelope: certificationReadyEnvelope(w),
@@ -194,27 +197,34 @@ describe("ExecutionPipeline — certification-ready path (dry-run)", () => {
     assert.ok(out.ok, `prepare failed: ${out.failureClass} ${out.reason}`);
     const p = out.prepared!;
     assert.equal(p.kind, "certify-and-salvage");
-    assert.equal(p.tx.instructions.length, 5);
+    assert.ok(p.tx instanceof VersionedTransaction);
+    assert.equal(p.instructions.length, 6);
     // Compute-budget ixs first: limit then price.
     assert.equal(
-      p.tx.instructions[0]!.programId.toBase58(),
+      p.instructions[0]!.programId.toBase58(),
       "ComputeBudget111111111111111111111111111111",
     );
     assert.equal(
-      p.tx.instructions[1]!.programId.toBase58(),
+      p.instructions[1]!.programId.toBase58(),
       "ComputeBudget111111111111111111111111111111",
     );
-    // Precompile at index 2, phase2 at index 3, salvage at index 4.
+    // C1 precompile at 2, phase2 at 3, GY_SNAP1 precompile at 4, salvage at 5.
     assert.equal(p.scannerIxIndex, 3);
-    assert.equal(p.tx.instructions[2]!.programId.toBase58(), ED25519_PROGRAM_ID.toBase58());
-    assert.equal(p.tx.instructions[3]!.programId.toBase58(), SCANNER_ID.toBase58());
-    assert.equal(p.salvageIxIndex, 4);
-    assert.equal(p.tx.instructions[4]!.programId.toBase58(), VAULT_ID.toBase58());
-    // The precompile's embedded message instruction index MUST equal 3
-    // (u16 LE at byte offset 14 in the Ed25519SigVerify wire format).
-    const precompileData = p.tx.instructions[2]!.data;
-    assert.equal(precompileData[14], 3);
-    assert.equal(precompileData[15], 0);
+    assert.equal(p.instructions[2]!.programId.toBase58(), ED25519_PROGRAM_ID.toBase58());
+    assert.equal(p.instructions[3]!.programId.toBase58(), SCANNER_ID.toBase58());
+    assert.equal(p.instructions[3]!.keys.length, 9 + 4); // 9 named + 4 scanner remaining_accounts
+    assert.equal(p.salvageIxIndex, 5);
+    assert.equal(p.instructions[4]!.programId.toBase58(), ED25519_PROGRAM_ID.toBase58());
+    assert.equal(p.instructions[5]!.programId.toBase58(), VAULT_ID.toBase58());
+    // C1 precompile targets ix 3; GY_SNAP1 precompile targets ix 5 at offset 128 len 192.
+    const c1Buf = Buffer.from(p.instructions[2]!.data);
+    assert.equal(c1Buf.readUInt16LE(14), 3);
+    const snapBuf = Buffer.from(p.instructions[4]!.data);
+    assert.equal(snapBuf.readUInt16LE(10), SNAPSHOT_IX_MSG_OFFSET);
+    assert.equal(snapBuf.readUInt16LE(12), SNAPSHOT_ATTESTATION_MSG_LEN);
+    assert.equal(snapBuf.readUInt16LE(14), 5);
+    // Partial-LP Jupiter quote requested exactly 10% of 1M memecoin = 100_000n.
+    assert.equal(route.calls[0]?.amount, 100_000n);
     // The fee is Charter-bounded: price × cuLimit ≤ 25% of the 0.36 SOL
     // gross share, in micro-lamports (9e13).
     assert.ok(p.feeMicroLamportsPerCu.gt(new BN(0)));
@@ -227,8 +237,8 @@ describe("ExecutionPipeline — certification-ready path (dry-run)", () => {
     assert.equal(p.snapshotSummary.holderCount, 2);
     assert.equal(p.snapshotSummary.totalSupply, 10_000_000n);
     assert.equal(p.snapshotSummary.salvorLpAmount, 1_000_000n);
-    // The salvage ix carries 21 named + 13 raydium + 2 route accounts.
-    assert.equal(p.tx.instructions[4]!.keys.length, 21 + 13 + 2);
+    // The salvage ix carries 23 named + 13 raydium + 2 route accounts.
+    assert.equal(p.instructions[5]!.keys.length, 23 + 13 + 2);
     // min output floor from the estimator: 400M × (10000−300)/10000 = 388M.
     assert.equal(p.minQuoteOutputLamports, 388_000_000n);
   });
@@ -242,9 +252,11 @@ describe("ExecutionPipeline — certification-ready path (dry-run)", () => {
       certExpiresAt: NOW_SEC + 3_600n,
     });
     const { pipeline } = makePipeline({ world: w });
+    const oracle = await KeypairShim();
     const out = await pipeline.prepare({
       envelope: salvageableEnvelope(w),
       salvor: w.salvor.publicKey,
+      attestationSource: new LocalAttestationSource(oracle),
     });
     assert.ok(out.ok, `prepare failed: ${out.failureClass} ${out.reason}`);
     const signer = w.salvor;
@@ -271,9 +283,11 @@ describe("ExecutionPipeline — certification-ready path (dry-run)", () => {
       world: w,
       pol: policy({ minNetProfitLamports: 1_000_000_000n }),
     });
+    const oracle = await KeypairShim();
     const out = await pipeline.prepare({
       envelope: salvageableEnvelope(w),
       salvor: w.salvor.publicKey,
+      attestationSource: new LocalAttestationSource(oracle),
     });
     assert.equal(out.ok, false);
     assert.equal(out.failureClass, "economic-insufficient");
@@ -313,7 +327,9 @@ describe("ExecutionPipeline — incomplete last-swap evidence on the certificati
     });
     assert.ok(out.ok, `prepare failed: ${out.failureClass} ${out.reason}`);
     assert.equal(out.prepared!.kind, "certify-and-salvage");
-    assert.equal(oracle.requests.length, 1, "exactly one attestation signing request");
+    assert.equal(oracle.requests.length, 2, "C1 (112B) + GY_SNAP1 (192B) attestation requests");
+    assert.equal(oracle.requests[0]!.length, 112);
+    assert.equal(oracle.requests[1]!.length, SNAPSHOT_ATTESTATION_MSG_LEN);
     assert.equal(w.rpc.sentTransactions.length, 0, "dry-run never sends");
   });
 
@@ -412,7 +428,7 @@ describe("ExecutionPipeline — incomplete last-swap evidence on the certificati
 });
 
 describe("ExecutionPipeline — salvageable path (dry-run)", () => {
-  test("prepares [cuLimit, cuPrice, salvage] with no precompile and no phase-2 re-issue", async () => {
+  test("prepares [cuLimit, cuPrice, snapPrecompile, salvage] v0 tx with no phase-2 re-issue", async () => {
     const w = await buildWorld({
       wsolReserve: 5_000_000_000n,
       memecoinReserve: 1_000_000n,
@@ -421,20 +437,26 @@ describe("ExecutionPipeline — salvageable path (dry-run)", () => {
       certExpiresAt: NOW_SEC + 3_600n,
     });
     const { pipeline } = makePipeline({ world: w });
+    const oracle = await KeypairShim();
     const out = await pipeline.prepare({
       envelope: salvageableEnvelope(w),
       salvor: w.salvor.publicKey,
+      attestationSource: new LocalAttestationSource(oracle),
     });
     assert.ok(out.ok, out.reason);
     const p = out.prepared!;
     assert.equal(p.kind, "salvage-only");
-    assert.equal(p.tx.instructions.length, 3);
+    assert.ok(p.tx instanceof VersionedTransaction);
+    assert.equal(p.instructions.length, 4);
     assert.equal(p.scannerIxIndex, null);
     assert.equal(p.attestationSignature, null);
-    assert.equal(p.salvageIxIndex, 2);
-    assert.equal(p.tx.instructions[2]!.programId.toBase58(), VAULT_ID.toBase58());
+    assert.ok(p.snapshotAttestationSignature);
+    assert.equal(p.salvageIxIndex, 3);
+    assert.equal(p.instructions[2]!.programId.toBase58(), ED25519_PROGRAM_ID.toBase58());
+    assert.equal(Buffer.from(p.instructions[2]!.data).readUInt16LE(14), 3);
+    assert.equal(p.instructions[3]!.programId.toBase58(), VAULT_ID.toBase58());
     // No GraveScanner instruction anywhere — a live cert is consumed, not re-minted.
-    assert.ok(!p.tx.instructions.some((ix) => ix.programId.equals(SCANNER_ID)));
+    assert.ok(!p.instructions.some((ix) => ix.programId.equals(SCANNER_ID)));
   });
 });
 
@@ -582,6 +604,7 @@ describe("ExecutionPipeline — simulation + submission", () => {
     const prep = await pipeline.prepare({
       envelope: salvageableEnvelope(w),
       salvor: w.salvor.publicKey,
+      attestationSource: new LocalAttestationSource(await KeypairShim()),
     });
     assert.ok(prep.ok);
     const sim = await pipeline.simulate(prep.prepared!);
@@ -606,12 +629,66 @@ describe("ExecutionPipeline — simulation + submission", () => {
     const prep = await pipeline.prepare({
       envelope: salvageableEnvelope(w),
       salvor: w.salvor.publicKey,
+      attestationSource: new LocalAttestationSource(await KeypairShim()),
     });
     assert.ok(prep.ok, `prepare failed: ${prep.failureClass} ${prep.reason}`);
     const sim = await pipeline.simulate(prep.prepared!);
     assert.equal(sim.ok, false);
     assert.equal(sim.failureClass, "simulation-failed");
     assert.match(sim.reason ?? "", /EligibilityCertExpired/);
+  });
+
+  test("a failing simulation with BigInt InstructionError decodes cleanly without crashing JSON.stringify", async () => {
+    const w = await buildWorld({
+      wsolReserve: 5_000_000_000n,
+      memecoinReserve: 1_000_000n,
+      lpSupply: 10_000_000n,
+      salvorLpAmount: 1_000_000n,
+      certExpiresAt: NOW_SEC + 3_600n,
+    });
+    w.rpc.simulationResult = {
+      err: { InstructionError: [3n, { Custom: 7025n }] }, // SnapshotOracleMismatch (BigInt)
+      logs: [],
+      unitsConsumed: 50,
+    };
+    const { pipeline } = makePipeline({ world: w });
+    const prep = await pipeline.prepare({
+      envelope: salvageableEnvelope(w),
+      salvor: w.salvor.publicKey,
+      attestationSource: new LocalAttestationSource(await KeypairShim()),
+    });
+    assert.ok(prep.ok, `prepare failed: ${prep.failureClass} ${prep.reason}`);
+    const sim = await pipeline.simulate(prep.prepared!);
+    assert.equal(sim.ok, false);
+    assert.equal(sim.failureClass, "simulation-failed");
+    assert.match(sim.reason ?? "", /SnapshotOracleMismatch/);
+  });
+
+  test("a failing simulation with unknown BigInt error serializes safely via safeJsonStringify", async () => {
+    const w = await buildWorld({
+      wsolReserve: 5_000_000_000n,
+      memecoinReserve: 1_000_000n,
+      lpSupply: 10_000_000n,
+      salvorLpAmount: 1_000_000n,
+      certExpiresAt: NOW_SEC + 3_600n,
+    });
+    w.rpc.simulationResult = {
+      err: { InstructionError: [1n, { Custom: 999999n }] },
+      logs: [],
+      unitsConsumed: 25,
+    };
+    const { pipeline, sink } = makePipeline({ world: w });
+    const prep = await pipeline.prepare({
+      envelope: salvageableEnvelope(w),
+      salvor: w.salvor.publicKey,
+      attestationSource: new LocalAttestationSource(await KeypairShim()),
+    });
+    assert.ok(prep.ok);
+    const sim = await pipeline.simulate(prep.prepared!);
+    assert.equal(sim.ok, false);
+    const evt = sink.where((e) => e.type === "simulation-failed")[0];
+    assert.ok(evt);
+    assert.match(String(evt.data["reason"]), /999999/);
   });
 
   test("live mode submits through the injected sender and reads the salvage receipt", async () => {
@@ -646,6 +723,7 @@ describe("ExecutionPipeline — simulation + submission", () => {
     const prep = await live.prepare({
       envelope: salvageableEnvelope(w),
       salvor: w.salvor.publicKey,
+      attestationSource: new LocalAttestationSource(await KeypairShim()),
     });
     assert.ok(prep.ok);
     const sim = await live.simulate(prep.prepared!);
@@ -700,6 +778,7 @@ describe("ExecutionPipeline — simulation + submission", () => {
     const prep = await live.prepare({
       envelope: salvageableEnvelope(w),
       salvor: w.salvor.publicKey,
+      attestationSource: new LocalAttestationSource(await KeypairShim()),
     });
     assert.ok(prep.ok);
     const p = prep.prepared!;
@@ -708,13 +787,114 @@ describe("ExecutionPipeline — simulation + submission", () => {
     assert.ok(p.feeMicroLamportsPerCu.mul(new BN(p.computeUnitLimit)).lte(budgetMicro));
     // And the attached ix matches the plan exactly: SetComputeUnitPrice
     // data = [tag=3][u64 LE micro-lamports] (SetComputeUnitLimit = tag 2).
-    const priceIx = p.tx.instructions[1]!;
+    const priceIx = p.instructions[1]!;
     assert.equal(priceIx.data[0], 3);
     // 3.x instruction data is Uint8Array; Buffer.from copies the same bytes.
     assert.equal(
       Buffer.from(priceIx.data).readBigUInt64LE(1),
       BigInt(p.feeMicroLamportsPerCu.toString()),
     );
+  });
+
+  test("P1.3 minLpBurnBps floor rejects 1-LP-unit griefing before snapshotting", async () => {
+    const w = await buildWorld({
+      wsolReserve: 5_000_000_000n,
+      memecoinReserve: 1_000_000n,
+      lpSupply: 10_000_000n,
+      salvorLpAmount: 99_999n, // 1 unit short of default 100 bps (100_000n)
+      certExpiresAt: NOW_SEC + 3_600n,
+    });
+    const { pipeline } = makePipeline({ world: w });
+    const out = await pipeline.prepare({
+      envelope: salvageableEnvelope(w),
+      salvor: w.salvor.publicKey,
+      attestationSource: new LocalAttestationSource(await KeypairShim()),
+    });
+    assert.equal(out.ok, false);
+    assert.equal(out.failureClass, "economic-insufficient");
+    assert.match(out.reason ?? "", /minimum burn floor/);
+  });
+
+  test("N1 forbiddenAccounts rejects routes touching lp_holder_pool_vault", async () => {
+    const w = await buildWorld({
+      wsolReserve: 5_000_000_000n,
+      memecoinReserve: 1_000_000n,
+      lpSupply: 10_000_000n,
+      salvorLpAmount: 1_000_000n,
+      certExpiresAt: NOW_SEC + 3_600n,
+    });
+    const badRoute = new FakeRouteAdapter(async (req) => ({
+      inputMint: req.inputMint.toBase58(),
+      outputMint: req.outputMint.toBase58(),
+      inAmount: req.amount,
+      outAmount: (req.amount * 4_000_000_000n) / 1_000_000n,
+      slippageBps: req.slippageBps,
+      routeData: Uint8Array.from([0xde, 0xad, 0xbe, 0xef]),
+      routeAccounts: [
+        {
+          pubkey: lpHolderPoolVaultPda(VAULT_ID, w.poolAddress),
+          isSigner: false,
+          isWritable: true,
+        },
+        {
+          pubkey: getAssociatedTokenAddressSync(WSOL_MINT, vaultAuthorityPda(VAULT_ID), true),
+          isSigner: false,
+          isWritable: true,
+        },
+      ],
+      quotedAtMs: NOW(),
+      adapter: "fake",
+    }));
+    const { pipeline } = makePipeline({ world: w, route: badRoute });
+    const out = await pipeline.prepare({
+      envelope: salvageableEnvelope(w),
+      salvor: w.salvor.publicKey,
+      attestationSource: new LocalAttestationSource(await KeypairShim()),
+    });
+    assert.equal(out.ok, false);
+    assert.equal(out.failureClass, "route-failure");
+    assert.match(out.reason ?? "", /forbidden vault custody\/state account/);
+  });
+
+  test("P2.1 ALT resolution fails closed when a route ALT is missing on chain", async () => {
+    const w = await buildWorld({
+      wsolReserve: 5_000_000_000n,
+      memecoinReserve: 1_000_000n,
+      lpSupply: 10_000_000n,
+      salvorLpAmount: 1_000_000n,
+      certExpiresAt: NOW_SEC + 3_600n,
+    });
+    const altKey = uniquePublicKey();
+    (w.rpc as unknown as Record<string, unknown>)["getAddressLookupTable"] = async () => ({
+      value: null,
+    });
+    const altRoute = new FakeRouteAdapter(async (req) => ({
+      inputMint: req.inputMint.toBase58(),
+      outputMint: req.outputMint.toBase58(),
+      inAmount: req.amount,
+      outAmount: (req.amount * 4_000_000_000n) / 1_000_000n,
+      slippageBps: req.slippageBps,
+      routeData: Uint8Array.from([0xde, 0xad, 0xbe, 0xef]),
+      routeAccounts: [
+        {
+          pubkey: getAssociatedTokenAddressSync(WSOL_MINT, vaultAuthorityPda(VAULT_ID), true),
+          isSigner: false,
+          isWritable: true,
+        },
+      ],
+      addressLookupTableAddresses: [altKey.toBase58()],
+      quotedAtMs: NOW(),
+      adapter: "fake",
+    }));
+    const { pipeline } = makePipeline({ world: w, route: altRoute });
+    const out = await pipeline.prepare({
+      envelope: salvageableEnvelope(w),
+      salvor: w.salvor.publicKey,
+      attestationSource: new LocalAttestationSource(await KeypairShim()),
+    });
+    assert.equal(out.ok, false);
+    assert.equal(out.failureClass, "missing-accounts");
+    assert.match(out.reason ?? "", /address lookup table/);
   });
 });
 
@@ -789,6 +969,7 @@ describe("ExecutionPipeline — D3 claims snapshot production (Rust CLI is the s
     const out = await pipeline.prepare({
       envelope: salvageableEnvelope(w),
       salvor: w.salvor.publicKey,
+      attestationSource: new LocalAttestationSource(await KeypairShim()),
     });
     assert.ok(out.ok, `prepare failed: ${out.failureClass} ${out.reason}`);
     const json = JSON.parse(artifactText) as { merkle_root: string };
@@ -836,6 +1017,7 @@ describe("ExecutionPipeline — D3 claims snapshot production (Rust CLI is the s
     const out = await pipeline.prepare({
       envelope: salvageableEnvelope(w),
       salvor: w.salvor.publicKey,
+      attestationSource: new LocalAttestationSource(await KeypairShim()),
     });
     assert.equal(out.ok, false);
     assert.equal(out.failureClass, "snapshot-producer");

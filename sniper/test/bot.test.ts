@@ -41,7 +41,7 @@ async function makeBot(opts?: { mode?: "dry-run" | "simulation" | "live"; quoteA
     inputMint: req.inputMint.toBase58(),
     outputMint: req.outputMint.toBase58(),
     inAmount: req.amount,
-    outAmount: 4_000_000_000n,
+    outAmount: (req.amount * 4_000_000_000n) / 1_000_000n,
     slippageBps: req.slippageBps,
     routeData: Uint8Array.from([1]),
     routeAccounts: [

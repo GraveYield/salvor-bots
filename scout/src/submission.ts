@@ -19,6 +19,7 @@ import {
   Transaction,
   sendAndConfirmTransaction,
   type Keypair,
+  type AccountMeta,
   type TransactionInstruction,
 } from "@solana/web3.js";
 import nacl from "tweetnacl";
@@ -32,6 +33,7 @@ import {
   buildEvaluatePoolPhase1Ix,
   buildRecordLaunchPriceIx,
   fetchRecentSlotHash,
+  raydiumV4ScannerRemainingAccounts,
   IX_DATA_MSG_OFFSET,
   type LaunchPriceDerivation,
 } from "@graveyield/sdk";
@@ -109,7 +111,7 @@ export interface Phase1TxBundle {
 export async function buildPhase1TransactionFromCanonicalBundle(opts: {
   connection: Connection;
   client: GraveYieldClient;
-  cluster: "localnet" | "devnet" | "mainnet-beta";
+  cluster: "localnet" | "local-mainnet-fork" | "devnet" | "mainnet-beta";
   scannerProgramId: PublicKey;
   ammProgramId?: PublicKey;
   poolAddress: PublicKey;
@@ -120,6 +122,14 @@ export async function buildPhase1TransactionFromCanonicalBundle(opts: {
   writer: PublicKey;
   fee: FeeSettings;
   verifySlotHashes?: boolean;
+  /** Pool token/mint accounts used to derive scanner `remaining_accounts` (P1.2/P1.6). */
+  poolAccounts?: {
+    coinVault: PublicKey;
+    pcVault: PublicKey;
+    lpMint: PublicKey;
+  };
+  /** Explicit `remaining_accounts` override (takes precedence over `poolAccounts`). */
+  remainingAccounts?: ReadonlyArray<AccountMeta>;
 }): Promise<Phase1TxBundle> {
   const verified = await verifyCanonicalC1Bundle(opts.canonicalBundle, {
     connection: opts.connection,
@@ -133,12 +143,24 @@ export async function buildPhase1TransactionFromCanonicalBundle(opts: {
     verifySlotHashes: opts.verifySlotHashes ?? true,
   });
 
+  const remainingAccounts =
+    opts.remainingAccounts ??
+    (opts.poolAccounts
+      ? raydiumV4ScannerRemainingAccounts({
+          poolAddress: verified.poolAddress,
+          coinVault: opts.poolAccounts.coinVault,
+          pcVault: opts.poolAccounts.pcVault,
+          lpMint: opts.poolAccounts.lpMint,
+        })
+      : undefined);
+
   const phase1Ix = buildEvaluatePoolPhase1Ix({
     scannerProgramId: opts.scannerProgramId,
     ammProgramId: verified.ammProgramId,
     poolAddress: verified.poolAddress,
     msg: verified.msg,
     writer: opts.writer,
+    ...(remainingAccounts ? { remainingAccounts } : {}),
   });
 
   const computeIxs = await charterGuardedComputeIxs(opts.client, opts.fee);
@@ -176,6 +198,14 @@ export async function buildPhase1Transaction(opts: {
   /** Writer (signer) that pays the EligibilityAnchor rent. */
   writer: PublicKey;
   fee: FeeSettings;
+  /** Pool token/mint accounts used to derive scanner `remaining_accounts` (P1.2/P1.6). */
+  poolAccounts?: {
+    coinVault: PublicKey;
+    pcVault: PublicKey;
+    lpMint: PublicKey;
+  };
+  /** Explicit `remaining_accounts` override (takes precedence over `poolAccounts`). */
+  remainingAccounts?: ReadonlyArray<AccountMeta>;
 }): Promise<Phase1TxBundle> {
   const recent = await fetchRecentSlotHash(opts.connection);
   if (!recent) {
@@ -193,12 +223,24 @@ export async function buildPhase1Transaction(opts: {
   });
   const attestationSignature = signAttestation(attestationMessage, opts.oracle);
 
+  const remainingAccounts =
+    opts.remainingAccounts ??
+    (opts.poolAccounts
+      ? raydiumV4ScannerRemainingAccounts({
+          poolAddress: opts.poolAddress,
+          coinVault: opts.poolAccounts.coinVault,
+          pcVault: opts.poolAccounts.pcVault,
+          lpMint: opts.poolAccounts.lpMint,
+        })
+      : undefined);
+
   const phase1Ix = buildEvaluatePoolPhase1Ix({
     scannerProgramId: opts.scannerProgramId,
     ammProgramId: RAYDIUM_V4_PROGRAM_ID,
     poolAddress: opts.poolAddress,
     msg: attestationMessage,
     writer: opts.writer,
+    ...(remainingAccounts ? { remainingAccounts } : {}),
   });
 
   const computeIxs = await charterGuardedComputeIxs(opts.client, opts.fee);

@@ -75,6 +75,8 @@ export interface ExecutionPolicy extends StrategyTunables {
   accepts: OpportunityFilter;
   /** Retry backoff base (ms) for retryable failures. */
   retryBackoffMs: number;
+  /** Optional protocol Address Lookup Table addresses merged into v0 salvage transactions. */
+  protocolLookupTableAddresses?: ReadonlyArray<string>;
 }
 
 /** Explicit enablement for live mode — without it, `live` is rejected. */

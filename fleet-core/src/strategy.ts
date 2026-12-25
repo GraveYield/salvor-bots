@@ -67,6 +67,8 @@ export interface StrategyExecutorOptions {
   signer?: Keypair;
   /** C1 oracle attestation source for certification-ready envelopes. */
   attestationSource?: AttestationSource;
+  /** P1.3 GY_SNAP1 snapshot oracle source (defaults to attestationSource). */
+  snapshotAttestationSource?: AttestationSource;
   now?: () => number;
   /** Strategy hooks (see above). */
   hooks?: StrategyHooks;
@@ -108,6 +110,7 @@ export class StrategyExecutor {
   protected readonly sink: FleetEventSink;
   protected readonly signer: Keypair | null;
   protected readonly attestationSource: AttestationSource | null;
+  protected readonly snapshotAttestationSource: AttestationSource | null;
   protected readonly now: () => number;
   protected readonly hooks: StrategyHooks;
   protected readonly retryBackoffMs: number;
@@ -119,6 +122,7 @@ export class StrategyExecutor {
     this.sink = opts.sink ?? new MemoryEventSink();
     this.signer = opts.signer ?? null;
     this.attestationSource = opts.attestationSource ?? null;
+    this.snapshotAttestationSource = opts.snapshotAttestationSource ?? null;
     this.now = opts.now ?? Date.now;
     this.hooks = opts.hooks ?? {};
     this.retryBackoffMs = opts.retryBackoffMs ?? 2_000;
@@ -234,8 +238,12 @@ export class StrategyExecutor {
         envelope: OpportunityEnvelope;
         salvor: PublicKey;
         attestationSource?: AttestationSource;
+        snapshotAttestationSource?: AttestationSource;
       } = { envelope, salvor: this.salvorKey() };
       if (this.attestationSource) prepareArgs.attestationSource = this.attestationSource;
+      if (this.snapshotAttestationSource) {
+        prepareArgs.snapshotAttestationSource = this.snapshotAttestationSource;
+      }
       let prepared = await this.pipeline.prepare(prepareArgs);
       this.emit("revalidated", identityKey, { ok: prepared.ok });
 

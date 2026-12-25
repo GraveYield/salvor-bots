@@ -34,7 +34,7 @@ export const SCOUT_SPEC_DEFAULTS = {
 /** Scout configuration. */
 export interface ScoutConfig {
   rpcUrl: string;
-  cluster: "localnet" | "devnet" | "mainnet-beta";
+  cluster: "localnet" | "devnet" | "mainnet-beta" | "local-mainnet-fork";
   scannerProgramId: PublicKey;
   vaultProgramId: PublicKey;
 
@@ -131,7 +131,9 @@ export function loadScoutConfig(env: NodeJS.ProcessEnv = process.env): ScoutConf
       ? "mainnet-beta"
       : clusterEnv === "localnet"
         ? "localnet"
-        : "devnet";
+        : clusterEnv === "local-mainnet-fork"
+          ? "local-mainnet-fork"
+          : "devnet";
 
   const scannerProgramId = env.SCANNER_PROGRAM_ID
     ? new PublicKey(env.SCANNER_PROGRAM_ID)
