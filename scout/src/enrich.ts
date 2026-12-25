@@ -185,6 +185,10 @@ export interface ReserveRecord {
   wsolSideIdentified: boolean;
   /** The WSOL-side reserve in lamports (TVL proxy). */
   tvlLamports: bigint;
+  /** Pool coin vault PDA/SPL account (for scanner `remaining_accounts`). */
+  coinVault?: PublicKey;
+  /** Pool pc vault PDA/SPL account (for scanner `remaining_accounts`). */
+  pcVault?: PublicKey;
 }
 
 /**
@@ -227,7 +231,16 @@ export async function readReserves(
       tvlLamports = 0n;
     }
 
-    return { poolAddress, coinReserve, pcReserve, lpSupply, wsolSideIdentified, tvlLamports };
+    return {
+      poolAddress,
+      coinReserve,
+      pcReserve,
+      lpSupply,
+      wsolSideIdentified,
+      tvlLamports,
+      coinVault: pool.coinVault,
+      pcVault: pool.pcVault,
+    };
   } catch {
     return null;
   }

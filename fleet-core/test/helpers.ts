@@ -43,8 +43,9 @@ export function encodeScannerConfig(opts: {
   activityOracle?: PublicKey;
   launchPriceOracle?: PublicKey;
   paused?: boolean;
+  timelockSeconds?: bigint;
 }): Uint8Array {
-  return writer(8 + 32 + 32 + 8 + 8 + 2 + 8 + 8 + 8 + 8 + 1 + 32 + 32 + 1)
+  return writer(8 + 32 + 32 + 8 + 8 + 2 + 8 + 8 + 8 + 8 + 1 + 32 + 32 + 1 + 8 + 56)
     .bytes(AccountDisc.ProtocolConfig)
     .bytes(AUTHORITY.toBytes())
     .bytes(PublicKey.default.toBytes())
@@ -59,6 +60,8 @@ export function encodeScannerConfig(opts: {
     .bytes((opts.activityOracle ?? AUTHORITY).toBytes())
     .bytes((opts.launchPriceOracle ?? AUTHORITY).toBytes())
     .u8(255)
+    .i64(opts.timelockSeconds ?? 259_200n)
+    .bytes(new Uint8Array(56))
     .done();
 }
 
@@ -68,8 +71,11 @@ export function encodeVaultConfig(opts: {
   maxSlippageBps?: number;
   jupiterDustThresholdLamports?: bigint;
   paused?: boolean;
+  snapshotOracle?: PublicKey;
+  minLpBurnBps?: number;
+  timelockSeconds?: bigint;
 }): Uint8Array {
-  return writer(8 + 32 + 32 + 8 + 2 + 2 + 2 + 8 + 2 + 8 + 8 + 1 + 1)
+  return writer(8 + 32 + 32 + 8 + 2 + 2 + 2 + 8 + 2 + 8 + 8 + 1 + 1 + 32 + 2 + 62)
     .bytes(AccountDisc.ProtocolConfig)
     .bytes(AUTHORITY.toBytes())
     .bytes(PublicKey.default.toBytes())
@@ -80,9 +86,12 @@ export function encodeVaultConfig(opts: {
     .u64(opts.maxPriorityFeeCeilingLamports ?? 1_000_000_000n)
     .u16(opts.maxSlippageBps ?? 300)
     .u64(opts.jupiterDustThresholdLamports ?? 666_666n)
-    .i64(259_200n)
+    .i64(opts.timelockSeconds ?? 259_200n)
     .bool(opts.paused ?? false)
     .u8(255)
+    .bytes((opts.snapshotOracle ?? AUTHORITY).toBytes())
+    .u16(opts.minLpBurnBps ?? 100)
+    .bytes(new Uint8Array(62))
     .done();
 }
 

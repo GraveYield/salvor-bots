@@ -467,6 +467,14 @@ export class ScoutSalvor {
       try {
         const operator = this.opts.operatorKeypair as Keypair;
         let bundle: Awaited<ReturnType<typeof buildPhase1Transaction>>;
+        const poolAccounts =
+          scored.candidate.reserves.coinVault && scored.candidate.reserves.pcVault
+            ? {
+                coinVault: scored.candidate.reserves.coinVault,
+                pcVault: scored.candidate.reserves.pcVault,
+                lpMint: scored.candidate.metadata.lpMint,
+              }
+            : undefined;
         if (hasCanonicalC1 && this.opts.canonicalC1Provider) {
           const rawCanonical = await this.opts.canonicalC1Provider.getBundleForPool(poolAddress);
           if (rawCanonical === null) {
@@ -487,6 +495,7 @@ export class ScoutSalvor {
             expectedOraclePublicKey: this.opts.expectedActivityOraclePublicKey ?? null,
             writer: operator.publicKey,
             fee: this.opts.fee,
+            ...(poolAccounts ? { poolAccounts } : {}),
           });
         } else {
           const oracle = this.opts.activityOracle as OracleIdentity;
@@ -499,6 +508,7 @@ export class ScoutSalvor {
             oracle,
             writer: operator.publicKey,
             fee: this.opts.fee,
+            ...(poolAccounts ? { poolAccounts } : {}),
           });
         }
         const sig = await sendBundle({

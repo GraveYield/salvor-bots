@@ -74,6 +74,8 @@ export interface ConservativeOptions {
   signer?: Keypair;
   /** C1 oracle attestation source for certification-ready envelopes. */
   attestationSource?: AttestationSource;
+  /** P1.3 GY_SNAP1 snapshot oracle source (defaults to attestationSource). */
+  snapshotAttestationSource?: AttestationSource;
   now?: () => number;
 }
 
@@ -104,6 +106,9 @@ export class ConservativeSalvor extends StrategyExecutor {
       ...(opts.sink ? { sink: opts.sink } : {}),
       ...(opts.signer ? { signer: opts.signer } : {}),
       ...(opts.attestationSource ? { attestationSource: opts.attestationSource } : {}),
+      ...(opts.snapshotAttestationSource
+        ? { snapshotAttestationSource: opts.snapshotAttestationSource }
+        : {}),
       ...(opts.now ? { now: opts.now } : {}),
       retryBackoffMs: cfg.retryBackoffMs ?? 2_000,
     });

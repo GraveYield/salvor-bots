@@ -40,7 +40,11 @@ import {
   Connection,
   PublicKey,
   Transaction,
+  TransactionMessage,
+  VersionedTransaction,
   ComputeBudgetProgram,
+  type AddressLookupTableAccount,
+  type Blockhash,
   type Keypair,
   type TransactionInstruction,
 } from "@solana/web3.js";
@@ -52,15 +56,26 @@ import {
   buildEd25519VerifyInstruction,
   buildEvaluatePoolPhase2Ix,
   buildSalvagePoolIx,
+  buildSnapshotAttestationMessage,
+  buildSnapshotEd25519VerifyInstruction,
+  minLpBurnRequired,
+  raydiumV4ScannerRemainingAccounts,
   fetchRecentSlotHash,
   IX_DATA_MSG_OFFSET,
   RAYDIUM_V4_PROGRAM_ID,
   decodeSalvageReceipt,
   decodeGraveYieldError,
   decodeGraveYieldErrorCode,
+  extractCustomErrorCode,
+  safeJsonStringify,
   simulateTransaction,
   salvageReceiptPda,
   eligibilityCertPda,
+  vaultProtocolConfigPda,
+  poolRegistryPda,
+  lpHolderPoolVaultPda,
+  protocolTreasuryPda,
+  vaultSolHoldingPda,
   readLpMintSupply,
   WSOL_MINT,
   type SdkSimulationResult,
@@ -88,24 +103,31 @@ import type { OpportunityEnvelope } from "./envelope.js";
 /** Injectable transaction sender (tests replace the network call). */
 export type TxSender = (
   connection: Connection,
-  tx: Transaction,
+  tx: Transaction | VersionedTransaction,
   signers: Keypair[],
 ) => Promise<string>;
 
-/** Default sender — confirm-once via web3.js. */
-export const defaultTxSender: TxSender = (connection, tx, signers) =>
-  import("@solana/web3.js").then(({ sendAndConfirmTransaction }) =>
-    sendAndConfirmTransaction(connection, tx, signers),
-  );
+/** Default sender — confirm-once via web3.js (supports legacy & v0 transactions). */
+export const defaultTxSender: TxSender = async (connection, tx, signers) => {
+  if (tx instanceof VersionedTransaction) {
+    tx.sign(signers);
+    const sig = await connection.sendRawTransaction(tx.serialize());
+    await connection.confirmTransaction(sig);
+    return sig;
+  }
+  const { sendAndConfirmTransaction } = await import("@solana/web3.js");
+  return sendAndConfirmTransaction(connection, tx, signers);
+};
 
-/** A C1 attestation source — the executor NEVER holds the oracle key itself. */
+/** A C1 or GY_SNAP1 attestation source — the executor NEVER holds the oracle key itself. */
 export interface AttestationSource {
   /**
-   * Sign the 112-byte last-swap attestation message with the CURRENT
-   * activity oracle. Tests use a local keypair; production points at
-   * the indexer's oracle service. Returns the 64-byte signature and the
-   * oracle's public key (the pipeline does not assume which key it is —
-   * the on-chain validator binds it to ProtocolConfig.activity_oracle).
+   * Sign an attestation message (112-byte C1 last-swap or 192-byte
+   * `GY_SNAP1` snapshot) with the CURRENT oracle. Tests use a local
+   * keypair; production points at the indexer's oracle service. Returns
+   * the 64-byte signature and the oracle's public key (the pipeline does
+   * not assume which key it is — the on-chain validator binds it to
+   * ProtocolConfig.activity_oracle / ProtocolConfig.snapshot_oracle).
    */
   signAttestation(
     message: Uint8Array,
@@ -134,16 +156,28 @@ export interface SalvageContext {
   estimate: EconomicEstimate;
 }
 
-/** A fully prepared transaction, ready for the simulate/submit gates. */
+/** Placeholder recent blockhash for initial v0 compilation prior to `simulate()`. */
+const PLACEHOLDER_BLOCKHASH = PublicKey.default.toBase58();
+
+/** A fully prepared v0 transaction, ready for the simulate/submit gates. */
 export interface PreparedTransaction {
   kind: "certify-and-salvage" | "salvage-only";
-  tx: Transaction;
+  tx: VersionedTransaction;
+  /** Fee payer used to compile the v0 message (reused when refreshing blockhash). */
+  payerKey: PublicKey;
+  /** Raw instruction list in final transaction order (used for receipt & pin verification). */
+  instructions: ReadonlyArray<TransactionInstruction>;
+  /** Resolved Address Lookup Tables used to compile `tx`. */
+  lookupTables: ReadonlyArray<AddressLookupTableAccount>;
   /** Scanner instruction index (precompile pin) — certify path only. */
   scannerIxIndex: number | null;
   salvageIxIndex: number;
-  /** Attestation material (certify path only). */
+  /** C1 attestation material (certify path only). */
   attestationMessage: Uint8Array | null;
   attestationSignature: Uint8Array | null;
+  /** P1.3 `GY_SNAP1` snapshot attestation material. */
+  snapshotAttestationMessage: Uint8Array | null;
+  snapshotAttestationSignature: Uint8Array | null;
   issuedSlot: number | null;
   feeMicroLamportsPerCu: BN;
   computeUnitLimit: number;
@@ -274,15 +308,23 @@ export class ExecutionPipeline {
     const vaultAuthority = await this.vaultAuthorityPda();
     const vaultWsolAta = getAssociatedTokenAddressSync(WSOL_MINT, vaultAuthority, true);
 
+    const memecoinReserve = rv.coinIsWsol ? rv.pcReserve : rv.coinReserve;
+    const burnedMemecoin =
+      rv.lpSupply > 0n ? (memecoinReserve * opts.salvorLpAmount) / rv.lpSupply : 0n;
+    if (burnedMemecoin === 0n) {
+      throw new RouteError(
+        "no-route",
+        "partial LP burn withdraws 0 memecoin base units — skipping Jupiter quote",
+      );
+    }
+
     const route = await this.routes.quote({
       inputMint: memecoinMint,
       outputMint: WSOL_MINT,
-      // Quote for the FULL memecoin reserve share the pool would pay on
-      // a full-snapshot burn — the estimator scales linearly to the
-      // salvor's actual burn share. Quoting the full reserve keeps one
-      // quote reusable across salvor sizes and matches the pool-implied
-      // reference the on-chain ceiling uses.
-      amount: rv.coinIsWsol ? rv.pcReserve : rv.coinReserve,
+      // Quote the EXACT partial-LP memecoin share withdrawn by burning
+      // `salvorLpAmount` (P2.1) so route price impact and `inAmount` match
+      // the live on-chain Jupiter CPI swap.
+      amount: burnedMemecoin,
       slippageBps: effectiveSlippage,
       destinationTokenAccount: vaultWsolAta,
       authority: vaultAuthority,
@@ -307,9 +349,10 @@ export class ExecutionPipeline {
       jupiterDustThresholdLamports: rv.vaultConfig.jupiterDustThresholdLamports,
     };
     const estimatorCostInputsBase = {
-      // The certify+salvage bundle is ONE atomic transaction — one
-      // signature per attempt (phase-1 costs were sunk by the Scout).
-      signatureCount: 1,
+      // Base fee includes Ed25519 precompile signatures:
+      // salvage-only = 1 signer + 1 snapshot precompile (2),
+      // certify-and-salvage = 1 signer + C1 + snapshot precompiles (3).
+      signatureCount: rv.kind === "salvageable" ? 2 : 3,
       frontedRentLamports: this.policy.frontedRentLamports ?? 0n,
       expectedFailureCostLamports: this.policy.expectedFailureCostLamports ?? 0n,
     };
@@ -390,6 +433,8 @@ export class ExecutionPipeline {
     envelope: OpportunityEnvelope;
     salvor: PublicKey;
     attestationSource?: AttestationSource;
+    /** P1.3 `GY_SNAP1` snapshot oracle source (defaults to `attestationSource`). */
+    snapshotAttestationSource?: AttestationSource;
   }): Promise<PipelineOutcome> {
     const { envelope, salvor } = opts;
     const identity = envelope.identity;
@@ -465,6 +510,12 @@ export class ExecutionPipeline {
       );
       return { ok: false, stage: "revalidated", failureClass: "missing-accounts", reason };
     }
+    const minBurn = minLpBurnRequired(rv.lpSupply, rv.vaultConfig.minLpBurnBps);
+    if (salvorLpAmount < minBurn) {
+      const reason = `salvor LP balance ${salvorLpAmount.toString()} below minimum burn floor ${minBurn.toString()} (${rv.vaultConfig.minLpBurnBps} bps of ${rv.lpSupply.toString()})`;
+      this.emit("economic-reject", { reason }, { identity, failureClass: "economic-insufficient" });
+      return { ok: false, stage: "economic-reject", failureClass: "economic-insufficient", reason };
+    }
 
     // 4. CLAIMS-GRADE SNAPSHOT (D3): the Rust `grave-snapshotter-cli` is
     //    the SOLE production claims-snapshot producer. The pipeline asks
@@ -516,6 +567,12 @@ export class ExecutionPipeline {
       this.emit("revalidation-rejected", { reason }, { identity, failureClass: "state-changed" });
       return { ok: false, stage: "revalidated", failureClass: "state-changed", reason };
     }
+    const snapshotMinBurn = minLpBurnRequired(snapshot.totalSupply, rv.vaultConfig.minLpBurnBps);
+    if (salvorLpAmount < snapshotMinBurn) {
+      const reason = `salvor LP balance ${salvorLpAmount.toString()} below snapshot minimum burn floor ${snapshotMinBurn.toString()} (${rv.vaultConfig.minLpBurnBps} bps of ${snapshot.totalSupply.toString()})`;
+      this.emit("economic-reject", { reason }, { identity, failureClass: "economic-insufficient" });
+      return { ok: false, stage: "economic-reject", failureClass: "economic-insufficient", reason };
+    }
 
     // 5. Route + economics (fresh).
     let quote: RouteQuote;
@@ -565,13 +622,29 @@ export class ExecutionPipeline {
       { identity },
     );
 
-    // 6. Route validation — untrusted until proven otherwise.
+    // 6. Route validation — untrusted until proven otherwise (with N1 forbiddenAccounts).
+    const vaultId = this.client.graveVaultProgramId;
+    const vaultAuth = await this.vaultAuthorityPda();
+    const vaultWsolAta = getAssociatedTokenAddressSync(WSOL_MINT, vaultAuth, true);
+    const salvorLpTokenAccount = getAssociatedTokenAddressSync(rv.pool.lpMint, salvor);
+    const forbiddenAccounts = [
+      vaultProtocolConfigPda(vaultId),
+      poolRegistryPda(vaultId, pool),
+      salvageReceiptPda(vaultId, pool),
+      lpHolderPoolVaultPda(vaultId, pool),
+      protocolTreasuryPda(vaultId),
+      vaultSolHoldingPda(vaultId, pool),
+      eligibilityCertPda(this.client.graveScannerProgramId, amm, pool),
+      salvor,
+      salvorLpTokenAccount,
+    ];
     const routeProblem = validateRouteForSalvage(quote, {
       inputMint: rv.memecoinMint,
       outputMint: WSOL_MINT,
       expectedOutLamports: estimate.minQuoteOutputLamports ?? 0n,
-      vaultAuthority: await this.vaultAuthorityPda(),
-      vaultWsolAta: getAssociatedTokenAddressSync(WSOL_MINT, await this.vaultAuthorityPda(), true),
+      vaultAuthority: vaultAuth,
+      vaultWsolAta,
+      forbiddenAccounts,
     });
     if (routeProblem) {
       this.emit(
@@ -587,7 +660,15 @@ export class ExecutionPipeline {
       };
     }
 
-    // 7. Assemble the transaction for the CURRENT kind.
+    // 7. Assemble the v0 transaction for the CURRENT kind.
+    const snapshotSource = opts.snapshotAttestationSource ?? opts.attestationSource;
+    if (!snapshotSource) {
+      const reason =
+        "salvage_pool requires a snapshotAttestationSource (or attestationSource) for P1.3 GY_SNAP1 attestation";
+      this.emit("revalidation-rejected", { reason }, { identity, failureClass: "config-invalid" });
+      return { ok: false, stage: "revalidated", failureClass: "config-invalid", reason };
+    }
+
     const feePlan = planFees({
       policy: this.policy,
       expectedProfitLamports: new BN((estimate.salvorGrossShareLamports ?? 0n).toString(10)),
@@ -596,13 +677,14 @@ export class ExecutionPipeline {
       ),
     });
 
-    const salvageIxInput = {
-      vaultProgramId: this.client.graveVaultProgramId,
+    const minLpBurnAmount = minLpBurnRequired(snapshot.totalSupply, rv.vaultConfig.minLpBurnBps);
+    const salvageIxInput: Omit<Parameters<typeof buildSalvagePoolIx>[0], "snapshotMsg"> = {
+      vaultProgramId: vaultId,
       scannerProgramId: this.client.graveScannerProgramId,
       ammProgramId: amm,
       poolAddress: pool,
       salvor,
-      salvorLpTokenAccount: getAssociatedTokenAddressSync(rv.pool.lpMint, salvor),
+      salvorLpTokenAccount,
       lpMint: rv.pool.lpMint,
       memecoinMint: rv.memecoinMint,
       lpSnapshotMerkleRoot: snapshot.root,
@@ -616,6 +698,19 @@ export class ExecutionPipeline {
       jupiterRouteAccounts: quote.routeAccounts,
     };
 
+    let lookupTables: AddressLookupTableAccount[];
+    try {
+      lookupTables = await this.resolveLookupTables(quote);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      this.emit(
+        "revalidation-rejected",
+        { reason },
+        { identity, failureClass: "missing-accounts" },
+      );
+      return { ok: false, stage: "revalidated", failureClass: "missing-accounts", reason };
+    }
+
     let prepared: PreparedTransaction;
     if (rv.kind === "salvageable") {
       prepared = await this.assembleSalvageOnlyTx({
@@ -625,9 +720,12 @@ export class ExecutionPipeline {
         snapshot,
         estimate,
         route: quote,
+        lookupTables,
+        minLpBurnAmount,
+        snapshotAttestationSource: snapshotSource,
       });
     } else {
-      // certification-ready → certify + salvage in ONE atomic tx.
+      // certification-ready → certify + salvage in ONE atomic v0 tx.
       if (!opts.attestationSource) {
         const reason =
           "certification-ready requires an AttestationSource (oracle-signed C1) — none configured";
@@ -645,7 +743,10 @@ export class ExecutionPipeline {
         snapshot,
         estimate,
         route: quote,
+        lookupTables,
+        minLpBurnAmount,
         attestationSource: opts.attestationSource,
+        snapshotAttestationSource: snapshotSource,
       });
     }
 
@@ -664,6 +765,7 @@ export class ExecutionPipeline {
         salvorLpAmount: prepared.snapshotSummary.salvorLpAmount.toString(),
         minQuoteOutputLamports: prepared.minQuoteOutputLamports.toString(),
         routeAccounts: prepared.route.routeAccounts.length,
+        lookupTables: prepared.lookupTables.length,
       },
       { identity },
     );
@@ -671,28 +773,104 @@ export class ExecutionPipeline {
     return { ok: true, stage: "prepared", prepared, estimate };
   }
 
-  /** [cuLimit, (cuPrice), salvage] — the already-certified path. */
+  /** Resolve unique route + protocol Address Lookup Tables (fail closed on missing). */
+  private async resolveLookupTables(route: RouteQuote): Promise<AddressLookupTableAccount[]> {
+    const unique = [
+      ...new Set([
+        ...(route.addressLookupTableAddresses ?? []),
+        ...(this.policy.protocolLookupTableAddresses ?? []),
+      ]),
+    ];
+    if (unique.length === 0) return [];
+    const tables: AddressLookupTableAccount[] = [];
+    for (const addr of unique) {
+      const res = await this.client.connection.getAddressLookupTable(new PublicKey(addr));
+      if (!res.value) {
+        throw new Error(`address lookup table ${addr} not found on chain`);
+      }
+      tables.push(res.value);
+    }
+    return tables;
+  }
+
+  /** Compile instructions into a v0 VersionedTransaction with ALTs. */
+  private compileV0(
+    payerKey: PublicKey,
+    recentBlockhash: string,
+    instructions: ReadonlyArray<TransactionInstruction>,
+    lookupTables: ReadonlyArray<AddressLookupTableAccount>,
+  ): VersionedTransaction {
+    const message = new TransactionMessage({
+      payerKey,
+      recentBlockhash: recentBlockhash as Blockhash,
+      instructions: [...instructions],
+    }).compileToV0Message([...lookupTables]);
+    return new VersionedTransaction(message);
+  }
+
+  /** [cuLimit, (cuPrice), snapshotPrecompile(pinned), salvage] — the already-certified path. */
   private async assembleSalvageOnlyTx(opts: {
     rv: RevalidatedOpportunity;
-    salvageIxInput: Parameters<typeof buildSalvagePoolIx>[0];
+    salvageIxInput: Omit<Parameters<typeof buildSalvagePoolIx>[0], "snapshotMsg">;
     feePrice: BN;
     snapshot: VerifiedClaimsSnapshot;
     estimate: EconomicEstimate;
     route: RouteQuote;
+    lookupTables: AddressLookupTableAccount[];
+    minLpBurnAmount: bigint;
+    snapshotAttestationSource: AttestationSource;
   }): Promise<PreparedTransaction> {
-    const salvageIx = buildSalvagePoolIx(opts.salvageIxInput);
-    const tx = new Transaction();
+    const { rv, lookupTables } = opts;
+    const recent = await fetchRecentSlotHash(this.client.connection);
+    if (!recent) {
+      throw new Error(
+        "no valid SlotHashes sysvar entry available — snapshot attestation cannot be anchored",
+      );
+    }
+    const snapshotMsg = buildSnapshotAttestationMessage({
+      ammProgramId: opts.salvageIxInput.ammProgramId,
+      poolAddress: opts.salvageIxInput.poolAddress,
+      lpMint: rv.pool.lpMint,
+      lpSnapshotMerkleRoot: opts.snapshot.root,
+      lpTotalSupplyAtSnapshot: opts.snapshot.totalSupply,
+      minLpBurnAmount: opts.minLpBurnAmount,
+      issuedSlot: recent.slot,
+      slotHash: recent.hash,
+    });
+    const { signature: snapshotAttestationSignature, oraclePublicKey: snapshotOracleKey } =
+      await opts.snapshotAttestationSource.signAttestation(snapshotMsg);
+
     const computeIxs = await this.computeIxsFor(opts.feePrice);
-    for (const ix of computeIxs) tx.add(ix);
-    tx.add(salvageIx);
+    const salvageIxIndex = computeIxs.length + 1;
+    const snapshotPrecompileIx = buildSnapshotEd25519VerifyInstruction({
+      signature: snapshotAttestationSignature,
+      oraclePublicKey: snapshotOracleKey,
+      salvageInstructionIndex: salvageIxIndex,
+    });
+    const salvageIx = buildSalvagePoolIx({ ...opts.salvageIxInput, snapshotMsg });
+    const instructions: TransactionInstruction[] = [...computeIxs, snapshotPrecompileIx, salvageIx];
+    if (instructions[salvageIxIndex] !== salvageIx) {
+      throw new Error("snapshot attestation index pin drifted from the assembled layout");
+    }
+    const tx = this.compileV0(
+      opts.salvageIxInput.salvor,
+      PLACEHOLDER_BLOCKHASH,
+      instructions,
+      lookupTables,
+    );
     return {
       kind: "salvage-only",
       tx,
+      payerKey: opts.salvageIxInput.salvor,
+      instructions,
+      lookupTables,
       scannerIxIndex: null,
-      salvageIxIndex: computeIxs.length,
+      salvageIxIndex,
       attestationMessage: null,
       attestationSignature: null,
-      issuedSlot: null,
+      snapshotAttestationMessage: snapshotMsg,
+      snapshotAttestationSignature,
+      issuedSlot: recent.slot,
       feeMicroLamportsPerCu: opts.feePrice,
       computeUnitLimit: this.policy.computeUnitLimit,
       snapshotSummary: {
@@ -709,29 +887,27 @@ export class ExecutionPipeline {
   }
 
   /**
-   * [cuLimit, (cuPrice), precompile(pinned), phase2, salvage] — the
-   * certification-ready path. The cert is minted and consumed in the
-   * SAME transaction, so the 1h TTL cannot race between separate txs.
+   * [cuLimit, (cuPrice), c1Precompile, phase2, snapshotPrecompile, salvage] —
+   * the certification-ready path. The cert is minted and consumed in the
+   * SAME v0 transaction, sharing ONE SlotHashes anchor across C1 and GY_SNAP1.
    */
   private async assembleCertifyAndSalvageTx(opts: {
     rv: RevalidatedOpportunity;
-    salvageIxInput: Parameters<typeof buildSalvagePoolIx>[0];
+    salvageIxInput: Omit<Parameters<typeof buildSalvagePoolIx>[0], "snapshotMsg">;
     feePrice: BN;
     snapshot: VerifiedClaimsSnapshot;
     estimate: EconomicEstimate;
     route: RouteQuote;
+    lookupTables: AddressLookupTableAccount[];
+    minLpBurnAmount: bigint;
     attestationSource: AttestationSource;
+    snapshotAttestationSource: AttestationSource;
   }): Promise<PreparedTransaction> {
-    const { rv } = opts;
+    const { rv, lookupTables } = opts;
     const connection = this.client.connection;
     // Canonical (slot, hash) pairing (graveyield-protocol#116): the pair
-    // comes from ONE validated SlotHashes sysvar snapshot as a REAL entry.
-    // Never getBlock(slot).blockhash (not the sysvar entry — finding F1,
-    // 6030 on-chain), never a slot manufactured by getSlot() arithmetic
-    // (slots can be skipped; a manufactured slot may not even exist in
-    // the sysvar). The returned slot goes into the signed message and the
-    // returned hash into the matching field — exactly the pair the
-    // on-chain verifier resolves from the same sysvar.
+    // comes from ONE validated SlotHashes sysvar snapshot as a REAL entry
+    // and is shared across both C1 and GY_SNAP1 in this atomic tx.
     const recent = await fetchRecentSlotHash(connection);
     if (!recent) {
       throw new Error(
@@ -742,13 +918,7 @@ export class ExecutionPipeline {
     const slotHash = recent.hash;
 
     // The last-swap timestamp must be REAL: re-derive from Raydium V4
-    // history (SDK, fail-closed) — never from the envelope. Legacy
-    // contract (IMPL-001 Correction 001 §1): `null` means a DEFINITIVE
-    // "provably no swap in the covered history"; INCOMPLETE evidence
-    // never folds into `null` — it surfaces as
-    // `LastSwapEvidenceIncompleteError` and fails certification closed
-    // (the error propagates; the pool is simply not certifiable this
-    // cycle).
+    // history (SDK, fail-closed) — never from the envelope.
     const { deriveLastSwapV4 } = await import("@graveyield/sdk");
     const lastSwap = await deriveLastSwapV4(connection, rv.ammProgramId, rv.poolAddress);
     if (!lastSwap) {
@@ -767,18 +937,38 @@ export class ExecutionPipeline {
     const { signature: attestationSignature, oraclePublicKey } =
       await opts.attestationSource.signAttestation(attestationMessage);
 
+    const snapshotMsg = buildSnapshotAttestationMessage({
+      ammProgramId: opts.salvageIxInput.ammProgramId,
+      poolAddress: opts.salvageIxInput.poolAddress,
+      lpMint: rv.pool.lpMint,
+      lpSnapshotMerkleRoot: opts.snapshot.root,
+      lpTotalSupplyAtSnapshot: opts.snapshot.totalSupply,
+      minLpBurnAmount: opts.minLpBurnAmount,
+      issuedSlot,
+      slotHash,
+    });
+    const { signature: snapshotAttestationSignature, oraclePublicKey: snapshotOracleKey } =
+      await opts.snapshotAttestationSource.signAttestation(snapshotMsg);
+
     const phase2 = buildEvaluatePoolPhase2Ix({
       scannerProgramId: this.client.graveScannerProgramId,
       ammProgramId: rv.ammProgramId,
       poolAddress: rv.poolAddress,
       msg: attestationMessage,
       writer: opts.salvageIxInput.salvor,
+      remainingAccounts: raydiumV4ScannerRemainingAccounts({
+        poolAddress: rv.poolAddress,
+        coinVault: rv.pool.coinVault,
+        pcVault: rv.pool.pcVault,
+        lpMint: rv.pool.lpMint,
+      }),
     });
 
     const computeIxs = await this.computeIxsFor(opts.feePrice);
-    // DYNAMIC INDEX PIN: precompile references the phase-2 ix at its
-    // FINAL transaction index (compute ixs shift it — F3).
+    // DYNAMIC INDEX PINS: precompiles reference their target instructions at
+    // their FINAL transaction indices (compute ixs shift them — F3).
     const scannerIxIndex = computeIxs.length + 1;
+    const salvageIxIndex = computeIxs.length + 3;
     const precompileIx = buildEd25519VerifyInstruction({
       signature: attestationSignature,
       oraclePublicKey,
@@ -786,25 +976,44 @@ export class ExecutionPipeline {
       scannerInstructionIndex: scannerIxIndex,
       messageAddressOffset: IX_DATA_MSG_OFFSET,
     });
-    const salvageIx = buildSalvagePoolIx(opts.salvageIxInput);
+    const snapshotPrecompileIx = buildSnapshotEd25519VerifyInstruction({
+      signature: snapshotAttestationSignature,
+      oraclePublicKey: snapshotOracleKey,
+      salvageInstructionIndex: salvageIxIndex,
+    });
+    const salvageIx = buildSalvagePoolIx({ ...opts.salvageIxInput, snapshotMsg });
 
-    const tx = new Transaction();
-    for (const ix of computeIxs) tx.add(ix);
-    tx.add(precompileIx);
-    tx.add(phase2);
-    tx.add(salvageIx);
-    // Assert the pin matches the assembled layout before returning.
-    if (scannerIxIndex !== computeIxs.length + 1 || tx.instructions[scannerIxIndex] !== phase2) {
+    const instructions: TransactionInstruction[] = [
+      ...computeIxs,
+      precompileIx,
+      phase2,
+      snapshotPrecompileIx,
+      salvageIx,
+    ];
+    // Assert both pins match the assembled layout before returning.
+    if (instructions[scannerIxIndex] !== phase2 || instructions[salvageIxIndex] !== salvageIx) {
       throw new Error("attestation index pin drifted from the assembled transaction layout");
     }
+
+    const tx = this.compileV0(
+      opts.salvageIxInput.salvor,
+      PLACEHOLDER_BLOCKHASH,
+      instructions,
+      lookupTables,
+    );
 
     return {
       kind: "certify-and-salvage",
       tx,
+      payerKey: opts.salvageIxInput.salvor,
+      instructions,
+      lookupTables,
       scannerIxIndex,
-      salvageIxIndex: scannerIxIndex + 1,
+      salvageIxIndex,
       attestationMessage,
       attestationSignature,
+      snapshotAttestationMessage: snapshotMsg,
+      snapshotAttestationSignature,
       issuedSlot,
       feeMicroLamportsPerCu: opts.feePrice,
       computeUnitLimit: this.policy.computeUnitLimit,
@@ -842,14 +1051,19 @@ export class ExecutionPipeline {
 
   // -------------------------------------------------- simulate + submit
 
-  /** Simulate a prepared transaction against current state. */
+  /** Simulate a prepared v0 transaction against current state. */
   async simulate(
     prepared: PreparedTransaction,
     identity?: import("./envelope.js").FleetOpportunityIdentity,
   ): Promise<PipelineOutcome> {
-    // A valid recent blockhash is required for simulation; fetch one now.
+    // A valid recent blockhash is required for simulation; recompile v0 tx now.
     const { blockhash } = await this.client.connection.getLatestBlockhash();
-    prepared.tx.recentBlockhash = blockhash;
+    prepared.tx = this.compileV0(
+      prepared.payerKey,
+      blockhash,
+      prepared.instructions,
+      prepared.lookupTables,
+    );
     if (prepared.feeMicroLamportsPerCu.gt(new BN(0))) {
       // Belt-and-braces Charter guard at the gate (the SDK's
       // computeBudgetIxs already checked the attached price).
@@ -868,9 +1082,9 @@ export class ExecutionPipeline {
     const sim = await simulateTransaction(this.client.connection, prepared.tx);
     if (!sim.ok) {
       // web3.js surfaces structured errors ({ InstructionError: [i,
-      // { Custom: code }] }) — extract the custom code ourselves and
-      // merge with the message-regex decoder so e.g. 7002 renders as
-      // GraveVault::EligibilityCertExpired even without logs.
+      // { Custom: code }] }) with number or bigint — extract safely via SDK
+      // and merge with the message-regex decoder so e.g. 7022 renders
+      // even without logs or when JSON.stringify would crash on BigInt.
       const structured = extractCustomErrorCode(sim.raw.err);
       const decoded =
         sim.graveYieldError ??
@@ -880,7 +1094,7 @@ export class ExecutionPipeline {
         {
           reason: decoded
             ? `${decoded.program}::${decoded.name} (${decoded.hex}): ${decoded.description}`
-            : JSON.stringify(sim.raw.err),
+            : safeJsonStringify(sim.raw.err),
           logs: sim.logs ?? undefined,
         },
         { identity, failureClass: "simulation-failed" },
@@ -959,7 +1173,7 @@ export class ExecutionPipeline {
   > {
     try {
       // Deterministic: the salvage ix's 4th named account IS the receipt PDA.
-      const salvageIx = prepared.tx.instructions[prepared.salvageIxIndex];
+      const salvageIx = prepared.instructions[prepared.salvageIxIndex];
       if (!salvageIx) return { ok: false, reason: "salvage instruction missing from prepared tx" };
       const receiptPda = salvageIx.keys[3]?.pubkey;
       if (!receiptPda) return { ok: false, reason: "receipt PDA missing from salvage ix keys" };
@@ -980,31 +1194,6 @@ export class ExecutionPipeline {
       return { ok: false, reason: `receipt verification failed: ${String(err)}` };
     }
   }
-}
-
-/**
- * Extract a program custom error code from web3.js's structured
- * `InstructionError` shape: `{ InstructionError: [index, { Custom: n }] }`
- * (recursing one level into nested InstructionError forms). Returns
- * `null` when the shape does not carry one.
- */
-export function extractCustomErrorCode(err: unknown): number | null {
-  if (typeof err !== "object" || err === null) return null;
-  const inner = (err as Record<string, unknown>)["InstructionError"];
-  if (!Array.isArray(inner) || inner.length < 2) return null;
-  let node: unknown = inner[1];
-  for (let depth = 0; depth < 4 && typeof node === "object" && node !== null; depth++) {
-    const rec = node as Record<string, unknown>;
-    const custom = rec["Custom"];
-    if (typeof custom === "number") return custom;
-    const nested = rec["InstructionError"];
-    if (Array.isArray(nested) && nested.length >= 2) {
-      node = nested[1];
-      continue;
-    }
-    break;
-  }
-  return null;
 }
 
 /**
@@ -1065,5 +1254,12 @@ export function validateRouteForSalvage(
   return null;
 }
 
-/** Re-export for bots that decode receipts directly. */
-export { decodeSalvageReceipt, salvageReceiptPda, eligibilityCertPda, decodeGraveYieldError };
+/** Re-export for bots that decode receipts/errors directly. */
+export {
+  decodeSalvageReceipt,
+  salvageReceiptPda,
+  eligibilityCertPda,
+  decodeGraveYieldError,
+  extractCustomErrorCode,
+  safeJsonStringify,
+};

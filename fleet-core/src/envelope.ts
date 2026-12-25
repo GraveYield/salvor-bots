@@ -16,7 +16,7 @@
 import { createHash } from "node:crypto";
 
 /** The clusters an opportunity can reference. */
-export type FleetCluster = "localnet" | "devnet" | "mainnet-beta";
+export type FleetCluster = "localnet" | "devnet" | "mainnet-beta" | "local-mainnet-fork";
 
 /** The two Scout opportunity kinds the fleet acts on. */
 export type OpportunityKind = "certification-ready" | "salvageable";
@@ -49,7 +49,12 @@ export function parseOpportunityKey(key: string): FleetOpportunityIdentity {
     throw new Error(`malformed opportunity key "${key}" — expected cluster|amm|pool`);
   }
   const [cluster, ammProgramId, poolAddress] = parts as [string, string, string];
-  if (cluster !== "localnet" && cluster !== "devnet" && cluster !== "mainnet-beta") {
+  if (
+    cluster !== "localnet" &&
+    cluster !== "devnet" &&
+    cluster !== "mainnet-beta" &&
+    cluster !== "local-mainnet-fork"
+  ) {
     throw new Error(`malformed opportunity key "${key}" — unknown cluster "${cluster}"`);
   }
   if (!ammProgramId || !poolAddress) {

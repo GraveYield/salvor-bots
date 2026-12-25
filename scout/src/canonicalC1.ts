@@ -22,7 +22,7 @@ import {
 export const CANONICAL_C1_SCHEMA_VERSION = 1;
 
 /** Cluster values emitted by `grave-indexer/src/evidence.ts`. */
-export type CanonicalC1Cluster = "devnet" | "mainnet-beta";
+export type CanonicalC1Cluster = "devnet" | "mainnet-beta" | "local-mainnet-fork";
 
 /** Pool identity as serialized by `grave-indexer`. */
 export interface CanonicalC1PoolIdentity {
@@ -130,10 +130,10 @@ function mustBeBase58Pubkey(name: string, value: unknown): PublicKey {
 }
 
 function mustBeCluster(name: string, value: unknown): CanonicalC1Cluster {
-  if (value !== "devnet" && value !== "mainnet-beta") {
+  if (value !== "devnet" && value !== "mainnet-beta" && value !== "local-mainnet-fork") {
     throw new CanonicalC1EvidenceError(
       "malformed-bundle",
-      `${name} must be "devnet" or "mainnet-beta"`,
+      `${name} must be "devnet", "mainnet-beta", or "local-mainnet-fork"`,
     );
   }
   return value;
@@ -302,7 +302,7 @@ export function parseCanonicalC1Bundle(raw: unknown): VerifiedCanonicalC1Bundle 
 /** Context against which a canonical C1 bundle is verified before submission. */
 export interface VerifyCanonicalC1Options {
   connection: Connection;
-  expectedCluster: "localnet" | "devnet" | "mainnet-beta";
+  expectedCluster: "localnet" | "devnet" | "mainnet-beta" | "local-mainnet-fork";
   expectedScannerProgramId: PublicKey;
   expectedAmmProgramId: PublicKey;
   expectedPoolAddress: PublicKey;

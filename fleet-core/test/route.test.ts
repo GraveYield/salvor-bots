@@ -67,8 +67,10 @@ describe("JupiterV6RouteAdapter (mocked fetch)", () => {
   function mockFetch(responses: Array<{ ok: boolean; status: number; json: unknown }>) {
     let call = 0;
     const seen: string[] = [];
-    const impl = async (url: string | URL | Request): Promise<Response> => {
+    const inits: Array<RequestInit | undefined> = [];
+    const impl = async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
       seen.push(String(url));
+      inits.push(init);
       const res = responses[Math.min(call, responses.length - 1)];
       call++;
       return {
@@ -77,13 +79,17 @@ describe("JupiterV6RouteAdapter (mocked fetch)", () => {
         json: async () => res.json,
       } as unknown as Response;
     };
-    return { impl, seen };
+    return { impl, seen, inits };
   }
 
-  test("happy path: quote then swap-instructions, verbatim data + accounts, base64 data decoded", async () => {
-    const { impl, seen } = mockFetch([
+  test("happy path: quote then swap-instructions (v0 + useSharedAccounts default), verbatim data + accounts", async () => {
+    const { impl, seen, inits } = mockFetch([
       { ok: true, status: 200, json: quoteBody },
-      { ok: true, status: 200, json: swapBody },
+      {
+        ok: true,
+        status: 200,
+        json: { ...swapBody, addressLookupTableAddresses: [VAULT_AUTH.toBase58()] },
+      },
     ]);
     const adapter = new JupiterV6RouteAdapter({
       baseUrl: "https://fake.jup/",
@@ -95,9 +101,13 @@ describe("JupiterV6RouteAdapter (mocked fetch)", () => {
     assert.deepEqual([...q.routeData], [1, 2, 3, 4]);
     assert.equal(q.routeAccounts.length, 2);
     assert.ok(q.routeAccounts.some((a) => a.pubkey.equals(VAULT_WSOL_ATA)));
+    assert.deepEqual(q.addressLookupTableAddresses, [VAULT_AUTH.toBase58()]);
     assert.ok(seen[0]?.startsWith("https://fake.jup/quote?"));
-    assert.ok(seen[0]?.includes("asLegacyTransaction=true"));
+    assert.ok(!seen[0]?.includes("asLegacyTransaction=true"));
     assert.equal(seen[1], "https://fake.jup/swap-instructions");
+    const postBody = JSON.parse(String(inits[1]?.body ?? "{}")) as Record<string, unknown>;
+    assert.equal(postBody["useSharedAccounts"], true);
+    assert.equal(postBody["asLegacyTransaction"], false);
   });
 
   test("rejects invalid base64 swapInstruction.data and invalid account pubkeys", async () => {

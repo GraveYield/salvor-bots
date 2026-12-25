@@ -11,7 +11,15 @@
 // Additional sources land in Phase 15 (CLMM, Orca, PumpSwap, Meteora).
 
 import { Connection, PublicKey } from "@solana/web3.js";
-import { RAYDIUM_V4_PROGRAM_ID, RAYDIUM_V4_AMM_INFO_SIZE, parseV4AmmInfo } from "@graveyield/sdk";
+import {
+  RAYDIUM_V4_PROGRAM_ID,
+  RAYDIUM_V4_AMM_INFO_SIZE,
+  RAYDIUM_V4_AMM_SLICE_OFFSET,
+  RAYDIUM_V4_AMM_SLICE_LENGTH,
+  WSOL_MINT,
+  parseV4AmmInfo,
+  parseV4AmmInfoSlice,
+} from "@graveyield/sdk";
 
 /** A pool discovered by a Scout source. */
 export interface DiscoveredPool {
@@ -28,8 +36,9 @@ export interface DiscoveredPool {
 }
 
 /**
- * RaydiumV4Source — enumerates Raydium V4 AMM pools via
- * `getProgramAccounts` with a 752-byte dataSize filter.
+ * RaydiumV4Source — enumerates WSOL-paired Raydium V4 AMM pools via
+ * filtered, sliced `getProgramAccounts` (`dataSize: 752`, `memcmp` on
+ * `pc_mint@432` and `coin_mint@400`, `dataSlice: { offset: 336, length: 160 }`).
  */
 export class RaydiumV4Source {
   readonly name = "raydium-v4";
@@ -41,44 +50,68 @@ export class RaydiumV4Source {
   async *enumeratePools(connection: Connection): AsyncGenerator<DiscoveredPool> {
     const maxPools = this.opts?.maxPools ?? Number.POSITIVE_INFINITY;
     let count = 0;
+    const seen = new Set<string>();
+    const wsolB58 = WSOL_MINT.toBase58();
+    const slice = {
+      offset: RAYDIUM_V4_AMM_SLICE_OFFSET,
+      length: RAYDIUM_V4_AMM_SLICE_LENGTH,
+    };
 
-    const accounts = await connection.getProgramAccounts(RAYDIUM_V4_PROGRAM_ID, {
-      encoding: "base64",
-      filters: [{ dataSize: RAYDIUM_V4_AMM_INFO_SIZE }],
-    });
-
-    for (const account of accounts) {
+    for (const mintOffset of [432, 400]) {
       if (count >= maxPools) break;
-      const data = Buffer.from(account.account.data);
-      if (data.length !== RAYDIUM_V4_AMM_INFO_SIZE) continue;
+      const accounts = await connection.getProgramAccounts(RAYDIUM_V4_PROGRAM_ID, {
+        encoding: "base64",
+        dataSlice: slice,
+        filters: [
+          { dataSize: RAYDIUM_V4_AMM_INFO_SIZE },
+          { memcmp: { offset: mintOffset, bytes: wsolB58 } },
+        ],
+      });
 
-      let poolAddress: PublicKey;
-      try {
-        poolAddress = new PublicKey(account.pubkey);
-      } catch {
-        continue;
+      for (const account of accounts) {
+        if (count >= maxPools) break;
+        const data = Buffer.from(account.account.data);
+        if (
+          data.length !== RAYDIUM_V4_AMM_SLICE_LENGTH &&
+          data.length !== RAYDIUM_V4_AMM_INFO_SIZE
+        ) {
+          continue;
+        }
+
+        let poolAddress: PublicKey;
+        try {
+          poolAddress = new PublicKey(account.pubkey);
+        } catch {
+          continue;
+        }
+        const key = poolAddress.toBase58();
+        if (seen.has(key)) continue;
+        seen.add(key);
+
+        let parsed;
+        try {
+          parsed =
+            data.length === RAYDIUM_V4_AMM_SLICE_LENGTH
+              ? parseV4AmmInfoSlice(poolAddress, new Uint8Array(data))
+              : parseV4AmmInfo(poolAddress, new Uint8Array(data));
+        } catch {
+          // Defensive — a corrupted account could still fail the parser.
+          continue;
+        }
+
+        yield {
+          poolAddress,
+          ammProgramId: RAYDIUM_V4_PROGRAM_ID,
+          pool: {
+            coinVault: parsed.coinVault,
+            pcVault: parsed.pcVault,
+            baseMint: parsed.baseMint,
+            quoteMint: parsed.quoteMint,
+            lpMint: parsed.lpMint,
+          },
+        };
+        count++;
       }
-
-      let parsed;
-      try {
-        parsed = parseV4AmmInfo(poolAddress, new Uint8Array(data));
-      } catch {
-        // Defensive — a corrupted account could still fail the parser.
-        continue;
-      }
-
-      yield {
-        poolAddress,
-        ammProgramId: RAYDIUM_V4_PROGRAM_ID,
-        pool: {
-          coinVault: parsed.coinVault,
-          pcVault: parsed.pcVault,
-          baseMint: parsed.baseMint,
-          quoteMint: parsed.quoteMint,
-          lpMint: parsed.lpMint,
-        },
-      };
-      count++;
     }
   }
 }
