@@ -78,7 +78,7 @@ async function fleet(opts?: {
       inputMint: req.inputMint.toBase58(),
       outputMint: req.outputMint.toBase58(),
       inAmount: req.amount,
-      outAmount: opts?.routeOut ?? 4_000_000_000n,
+      outAmount: opts?.routeOut ?? 4_950_000_000n,
       slippageBps: req.slippageBps,
       routeData: Uint8Array.from([1, 2]),
       routeAccounts: [
@@ -292,7 +292,7 @@ describe("fleet integration — dry-run (whole-fleet observation)", () => {
   });
 
   test("a transient route failure retries and RECOVERS within the same pass", async () => {
-    const f = await fleet({ failFirstSends: 0, routeOut: 4_000_000_000n });
+    const f = await fleet({ failFirstSends: 0, routeOut: 4_950_000_000n });
     // Sabotage: make the FIRST quote throw, then succeed.
     f.w.rpc.getAccountInfo = new Proxy(f.w.rpc.getAccountInfo.bind(f.w.rpc), {});
     const originalQuote = f.fleetSink; // unused; the route is closed over — inject via sendError? RouteError path is in the adapter.
