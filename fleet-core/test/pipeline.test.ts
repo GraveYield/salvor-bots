@@ -239,8 +239,9 @@ describe("ExecutionPipeline — certification-ready path (dry-run)", () => {
     assert.equal(p.snapshotSummary.salvorLpAmount, 1_000_000n);
     // The salvage ix carries 23 named + 13 raydium + 2 route accounts.
     assert.equal(p.instructions[5]!.keys.length, 23 + 13 + 2);
-    // min output floor from the estimator: on-chain spot floor 500M × (10000−300)/10000 = 485M.
-    assert.equal(p.minQuoteOutputLamports, 485_000_000n);
+    // min output floor from the estimator: quoteAfterSlippage 495M × 9700/10000 = 480.15M
+    // (above VAULT-03 constant-product floor 450M × 9700/10000 = 436.5M).
+    assert.equal(p.minQuoteOutputLamports, 480_150_000n);
   });
 
   test("dry-run NEVER submits: mode gate throws before any send", async () => {

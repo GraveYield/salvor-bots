@@ -113,9 +113,9 @@ export interface EconomicEstimate {
   breakEvenGrossWsolLamports?: bigint;
   /**
    * Minimum acceptable `min_quote_output_lamports` for the salvage tx:
-   * max(quotedOut × (1 − eff / 10_000), impliedWsolOut × (1 − eff / 10_000)),
-   * floored, matching on-chain `salvage_pool.rs` SLIP-001/B6 (`0n` when the
-   * swap leg is skipped by `should_run_jupiter_swap`).
+   * max(quotedOut × (1 − eff / 10_000), cpReferenceWsolOut × (1 − eff / 10_000)),
+   * floored, matching on-chain `salvage_pool.rs` SLIP-001/B6 + VAULT-03 (`0n` when
+   * the swap leg is skipped by `should_run_jupiter_swap`).
    */
   minQuoteOutputLamports?: bigint;
   /** The slippage actually applied to that floor (bps, capped at HARD_MAX_SLIPPAGE_BPS = 1_000). */
@@ -206,18 +206,24 @@ export function estimateSalvageEconomics(opts: {
   const memecoinOut = (memecoinReserve * burn) / pool.lpSupply;
   const directWsolOut = (wsolReserve * burn) / pool.lpSupply;
 
-  // 3. Pool-implied spot value of the withdrawn memecoin, matching on-chain
-  // `compute_implied_wsol_out` (prefers post-withdraw reserves when both are
-  // positive, falling back to pre-withdraw reserves otherwise).
+  // 3. Pool-implied spot value and constant-product reference of the withdrawn
+  // memecoin, matching on-chain `compute_implied_wsol_out` (dust gate) and
+  // `compute_constant_product_wsol_out` (VAULT-03 / SLIP-001 slippage floor).
+  // Both prefer post-withdraw reserves when both sides are positive, falling
+  // back to pre-withdraw reserves otherwise (e.g. 100% LP withdrawal).
   const postWsolReserve = wsolReserve - directWsolOut;
   const postMemecoinReserve = memecoinReserve - memecoinOut;
-  const [spotWsolReserve, spotMemecoinReserve] =
+  const [refWsolReserve, refMemecoinReserve] =
     postWsolReserve > 0n && postMemecoinReserve > 0n
       ? [postWsolReserve, postMemecoinReserve]
       : [wsolReserve, memecoinReserve];
   const impliedWsolOut =
-    memecoinOut > 0n && spotMemecoinReserve > 0n
-      ? (memecoinOut * spotWsolReserve) / spotMemecoinReserve
+    memecoinOut > 0n && refMemecoinReserve > 0n
+      ? (memecoinOut * refWsolReserve) / refMemecoinReserve
+      : 0n;
+  const cpReferenceWsolOut =
+    memecoinOut > 0n && refMemecoinReserve > 0n
+      ? (memecoinOut * refWsolReserve) / (refMemecoinReserve + memecoinOut)
       : 0n;
 
   // Match on-chain `should_run_jupiter_swap` (salvage_pool.rs:1003-1012):
@@ -262,9 +268,10 @@ export function estimateSalvageEconomics(opts: {
     (totalCosts * BPS_DENOMINATOR + shareBps - 1n) / (shareBps === 0n ? 1n : shareBps);
 
   // Slippage floor for the salvage tx:
-  // Match on-chain salvage_pool.rs (SLIP-001/B6):
+  // Match on-chain salvage_pool.rs (SLIP-001/B6 + VAULT-03):
   //   effective = min(min(config.max_slippage_bps, HARD_MAX_SLIPPAGE_BPS), override)
-  //   min_floor = floor(implied_wsol_out * (10_000 - effective) / 10_000)
+  //   cp_ref    = floor(memecoinOut * refWsolReserve / (refMemecoinReserve + memecoinOut))
+  //   min_floor = floor(cp_ref * (10_000 - effective) / 10_000)
   // Double-applying slippage to a constant-product quote (which already
   // reflects fee + price impact) drops below the on-chain floor and guarantees
   // 7007 SlippageExceeded.
@@ -276,12 +283,13 @@ export function estimateSalvageEconomics(opts: {
   const quoteAfterSlippage =
     (convertedWsol * BigInt(BPS_DENOMINATOR - BigInt(effectiveSlippageBps))) / BPS_DENOMINATOR;
   const onChainMinFloor = !swapLegBelowDust
-    ? (impliedWsolOut * BigInt(BPS_DENOMINATOR - BigInt(effectiveSlippageBps))) / BPS_DENOMINATOR
+    ? (cpReferenceWsolOut * BigInt(BPS_DENOMINATOR - BigInt(effectiveSlippageBps))) /
+      BPS_DENOMINATOR
     : 0n;
   if (!swapLegBelowDust && convertedWsol < onChainMinFloor) {
     return reject(
       "route-failure",
-      `quoted swap output ${convertedWsol.toString()} lamports is below on-chain slippage floor ${onChainMinFloor.toString()} (${effectiveSlippageBps} bps off spot ${impliedWsolOut.toString()})`,
+      `quoted swap output ${convertedWsol.toString()} lamports is below on-chain slippage floor ${onChainMinFloor.toString()} (${effectiveSlippageBps} bps off constant-product ${cpReferenceWsolOut.toString()})`,
     );
   }
   const minQuoteOutput =
