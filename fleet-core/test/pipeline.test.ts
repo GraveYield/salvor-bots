@@ -80,13 +80,13 @@ function policy(overrides?: Partial<ExecutionPolicy>): ExecutionPolicy {
   };
 }
 
-/** A route whose in/out mirror the world's reserves at 4 WSOL per 1M memecoin units. */
+/** A route whose in/out mirror the world's reserves at 4.95 WSOL per 1M memecoin units (99% of spot). */
 function healthyRouteAdapter() {
   return new FakeRouteAdapter(async (req) => ({
     inputMint: req.inputMint.toBase58(),
     outputMint: req.outputMint.toBase58(),
     inAmount: req.amount,
-    outAmount: (req.amount * 4_000_000_000n) / 1_000_000n,
+    outAmount: (req.amount * 4_950_000_000n) / 1_000_000n,
     slippageBps: req.slippageBps,
     routeData: Uint8Array.from([0xde, 0xad, 0xbe, 0xef]),
     routeAccounts: [
@@ -225,13 +225,13 @@ describe("ExecutionPipeline — certification-ready path (dry-run)", () => {
     assert.equal(snapBuf.readUInt16LE(14), 5);
     // Partial-LP Jupiter quote requested exactly 10% of 1M memecoin = 100_000n.
     assert.equal(route.calls[0]?.amount, 100_000n);
-    // The fee is Charter-bounded: price × cuLimit ≤ 25% of the 0.36 SOL
-    // gross share, in micro-lamports (9e13).
+    // The fee is Charter-bounded: price × cuLimit ≤ 25% of the 0.398 SOL
+    // gross share, in micro-lamports.
     assert.ok(p.feeMicroLamportsPerCu.gt(new BN(0)));
     assert.ok(
       p.feeMicroLamportsPerCu
         .mul(new BN(p.computeUnitLimit))
-        .lte(new BN((((360_000_000n * 25n) / 100n) * 1_000_000n).toString())),
+        .lte(new BN((((398_000_000n * 25n) / 100n) * 1_000_000n).toString())),
     );
     // Snapshot material is real: 2 holders, supply 10M, salvor LP 1M.
     assert.equal(p.snapshotSummary.holderCount, 2);
@@ -239,8 +239,8 @@ describe("ExecutionPipeline — certification-ready path (dry-run)", () => {
     assert.equal(p.snapshotSummary.salvorLpAmount, 1_000_000n);
     // The salvage ix carries 23 named + 13 raydium + 2 route accounts.
     assert.equal(p.instructions[5]!.keys.length, 23 + 13 + 2);
-    // min output floor from the estimator: 400M × (10000−300)/10000 = 388M.
-    assert.equal(p.minQuoteOutputLamports, 388_000_000n);
+    // min output floor from the estimator: on-chain spot floor 500M × (10000−300)/10000 = 485M.
+    assert.equal(p.minQuoteOutputLamports, 485_000_000n);
   });
 
   test("dry-run NEVER submits: mode gate throws before any send", async () => {
@@ -278,7 +278,7 @@ describe("ExecutionPipeline — certification-ready path (dry-run)", () => {
       lpSupply: 10_000_000n,
       salvorLpAmount: 1_000_000n,
     });
-    // Net profit here is 0.36 SOL minus costs — set the minimum above it.
+    // Net profit here is 0.398 SOL minus costs — set the minimum above it.
     const { pipeline } = makePipeline({
       world: w,
       pol: policy({ minNetProfitLamports: 1_000_000_000n }),
@@ -473,7 +473,7 @@ describe("ExecutionPipeline — safety gates", () => {
       inputMint: req.inputMint.toBase58(),
       outputMint: req.outputMint.toBase58(),
       inAmount: req.amount,
-      outAmount: 4_000_000_000n,
+      outAmount: 4_950_000_000n,
       slippageBps: req.slippageBps,
       routeData: new Uint8Array(4),
       routeAccounts: [
@@ -508,7 +508,7 @@ describe("ExecutionPipeline — safety gates", () => {
       inputMint: req.inputMint.toBase58(),
       outputMint: req.outputMint.toBase58(),
       inAmount: req.amount,
-      outAmount: 4_000_000_000n,
+      outAmount: 4_950_000_000n,
       slippageBps: req.slippageBps,
       routeData: new Uint8Array(4),
       routeAccounts: [],
@@ -782,8 +782,8 @@ describe("ExecutionPipeline — simulation + submission", () => {
     });
     assert.ok(prep.ok);
     const p = prep.prepared!;
-    // price × cuLimit ≤ 25% of the 0.36 SOL gross share (in µL).
-    const budgetMicro = new BN("90000000000000"); // 0.09 SOL = 9e13 µL
+    // price × cuLimit ≤ 25% of the 0.398 SOL gross share (in µL).
+    const budgetMicro = new BN("99500000000000"); // 0.0995 SOL = 9.95e13 µL
     assert.ok(p.feeMicroLamportsPerCu.mul(new BN(p.computeUnitLimit)).lte(budgetMicro));
     // And the attached ix matches the plan exactly: SetComputeUnitPrice
     // data = [tag=3][u64 LE micro-lamports] (SetComputeUnitLimit = tag 2).
@@ -827,7 +827,7 @@ describe("ExecutionPipeline — simulation + submission", () => {
       inputMint: req.inputMint.toBase58(),
       outputMint: req.outputMint.toBase58(),
       inAmount: req.amount,
-      outAmount: (req.amount * 4_000_000_000n) / 1_000_000n,
+      outAmount: (req.amount * 4_950_000_000n) / 1_000_000n,
       slippageBps: req.slippageBps,
       routeData: Uint8Array.from([0xde, 0xad, 0xbe, 0xef]),
       routeAccounts: [
@@ -872,7 +872,7 @@ describe("ExecutionPipeline — simulation + submission", () => {
       inputMint: req.inputMint.toBase58(),
       outputMint: req.outputMint.toBase58(),
       inAmount: req.amount,
-      outAmount: (req.amount * 4_000_000_000n) / 1_000_000n,
+      outAmount: (req.amount * 4_950_000_000n) / 1_000_000n,
       slippageBps: req.slippageBps,
       routeData: Uint8Array.from([0xde, 0xad, 0xbe, 0xef]),
       routeAccounts: [

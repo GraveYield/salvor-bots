@@ -37,7 +37,7 @@ function baseEconomics(overrides: Partial<Parameters<typeof estimateSalvageEcono
     },
     route: {
       quoteInAmount: 1_000_000n,
-      quoteOutLamports: 2_000_000_000n,
+      quoteOutLamports: 4_980_000_000n,
       ...overrides.route,
     },
     position: {
@@ -79,29 +79,39 @@ describe("ADV-FLEET — executor economics under attack", () => {
 
   test("ADV-FT: a quote exceeding the pool's memecoin reserve is refused as inconsistent", () => {
     const est = baseEconomics({
-      route: { quoteInAmount: 1_000_001n, quoteOutLamports: 2_000_000_000n },
+      route: { quoteInAmount: 1_000_001n, quoteOutLamports: 4_980_000_000n },
     });
     assert.equal(est.status, "reject");
     assert.equal(est.failureClass, "route-failure");
     // The exact boundary is legal — a quote for the full reserve stands.
     const boundary = baseEconomics({
-      route: { quoteInAmount: 1_000_000n, quoteOutLamports: 2_000_000_000n },
+      route: { quoteInAmount: 1_000_000n, quoteOutLamports: 4_980_000_000n },
     });
     assert.equal(boundary.status, "ok");
   });
 
   test("ADV-FT: below the dust threshold the swap leg contributes ZERO (partial-failure economics pinned)", () => {
-    // memecoinOut = 1_000_000 × (1_000_000/10_000_000) = 100_000 base
-    // units; the quote maps it to far less than the 666_666 dust floor.
+    // salvorLpAmount = 1_000 → directWsolOut = 500_000 and impliedWsolOut = 500_000
+    // (< 666_666 dust floor), so on-chain `should_run_jupiter_swap` skips the swap leg.
     const est = baseEconomics({
+      position: { salvorLpAmount: 1_000n },
       route: { quoteInAmount: 1_000_000n, quoteOutLamports: 1_000n },
     });
     assert.equal(est.status, "ok");
-    assert.equal(est.swapLegBelowDust, true, "sub-dust conversion is skipped, not swapped");
+    assert.equal(est.swapLegBelowDust, true, "sub-dust implied value is skipped, not swapped");
     // Proceeds come from the direct WSOL side only; the dust memecoin is
     // retained (D6) — the audit sees this acceptance consciously.
-    assert.ok(est.grossProceedsWsolLamports > 0n);
+    assert.equal(est.grossProceedsWsolLamports, 500_000n);
+    assert.equal(est.minQuoteOutputLamports, 0n);
     assert.equal(est.netProfitLamports, est.salvorGrossShareLamports - est.costs.total);
+
+    // Conversely, a sub-dust QUOTE on a non-dust pool (impliedWsolOut = 500_000_000)
+    // still executes on-chain and MUST reject route-failure rather than skip SLIP-001.
+    const badQuote = baseEconomics({
+      route: { quoteInAmount: 1_000_000n, quoteOutLamports: 1_000n },
+    });
+    assert.equal(badQuote.status, "reject");
+    assert.equal(badQuote.failureClass, "route-failure");
   });
 
   test("ADV-CS: a zero-share config is refused — nothing to keep, nothing to do", () => {

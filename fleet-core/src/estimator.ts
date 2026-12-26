@@ -113,21 +113,26 @@ export interface EconomicEstimate {
   breakEvenGrossWsolLamports?: bigint;
   /**
    * Minimum acceptable `min_quote_output_lamports` for the salvage tx:
-   * the quoted out × (1 − effectiveSlippageBps / 10_000), floored.
+   * max(quotedOut × (1 − eff / 10_000), impliedWsolOut × (1 − eff / 10_000)),
+   * floored, matching on-chain `salvage_pool.rs` SLIP-001/B6 (`0n` when the
+   * swap leg is skipped by `should_run_jupiter_swap`).
    */
   minQuoteOutputLamports?: bigint;
-  /** The slippage actually applied to that floor (bps). */
+  /** The slippage actually applied to that floor (bps, capped at HARD_MAX_SLIPPAGE_BPS = 1_000). */
   effectiveSlippageBps?: number;
-  /** True when the memecoin→WSOL leg converts less than the dust threshold (skip-leg economics). */
+  /** True when the on-chain swap leg is skipped (`memecoinOut == 0`, `dust == u64::MAX`, or `impliedWsolOut < dust`). */
   swapLegBelowDust?: boolean;
 }
 
 const BPS_DENOMINATOR = 10_000n;
+const HARD_MAX_SLIPPAGE_BPS = 1_000;
+const U64_MAX = 18_446_744_073_709_551_615n;
 
 /**
  * Compute the salvage economics for one opportunity. Pure — no RPC, no
  * clock, no floats. Throws RangeError on malformed inputs (negative
- * amounts), returns `status: "reject"` for economically-unusable shapes.
+ * amounts, non-integer/negative slippage bps), returns `status: "reject"`
+ * for economically-unusable shapes.
  */
 export function estimateSalvageEconomics(opts: {
   pool: EstimatorPoolInputs;
@@ -153,6 +158,16 @@ export function estimateSalvageEconomics(opts: {
     ["frontedRent", costs.frontedRentLamports],
   ] as const) {
     if (v < 0n) throw new RangeError(`${name} must be non-negative`);
+  }
+  if (!Number.isInteger(config.maxSlippageBps) || config.maxSlippageBps < 0) {
+    throw new RangeError("maxSlippageBps must be a non-negative integer");
+  }
+  if (
+    opts.slippageBpsOverride !== undefined &&
+    opts.slippageBpsOverride !== null &&
+    (!Number.isInteger(opts.slippageBpsOverride) || opts.slippageBpsOverride < 0)
+  ) {
+    throw new RangeError("slippageBpsOverride must be a non-negative integer");
   }
   if (pool.lpSupply === 0n) {
     return reject("economic-unresolvable", "lp supply is zero — pool is dead beyond salvage");
@@ -191,12 +206,32 @@ export function estimateSalvageEconomics(opts: {
   const memecoinOut = (memecoinReserve * burn) / pool.lpSupply;
   const directWsolOut = (wsolReserve * burn) / pool.lpSupply;
 
-  // 3. Route conversion of the memecoin side. The quote MUST cover the
-  // memecoin we will actually hold: quoteInAmount is the adapter's
-  // quoted input; we scale its output linearly to our amount (integer).
+  // 3. Pool-implied spot value of the withdrawn memecoin, matching on-chain
+  // `compute_implied_wsol_out` (prefers post-withdraw reserves when both are
+  // positive, falling back to pre-withdraw reserves otherwise).
+  const postWsolReserve = wsolReserve - directWsolOut;
+  const postMemecoinReserve = memecoinReserve - memecoinOut;
+  const [spotWsolReserve, spotMemecoinReserve] =
+    postWsolReserve > 0n && postMemecoinReserve > 0n
+      ? [postWsolReserve, postMemecoinReserve]
+      : [wsolReserve, memecoinReserve];
+  const impliedWsolOut =
+    memecoinOut > 0n && spotMemecoinReserve > 0n
+      ? (memecoinOut * spotWsolReserve) / spotMemecoinReserve
+      : 0n;
+
+  // Match on-chain `should_run_jupiter_swap` (salvage_pool.rs:1003-1012):
+  // skip the swap leg iff memecoinOut == 0, dust threshold is u64::MAX, or
+  // implied_wsol_out < jupiter_dust_threshold_lamports. Never gate on the
+  // quoted output (a bad quote on a non-dust pool still executes on-chain and
+  // must be checked against SLIP-001).
+  const swapLegBelowDust =
+    memecoinOut === 0n ||
+    config.jupiterDustThresholdLamports === U64_MAX ||
+    impliedWsolOut < config.jupiterDustThresholdLamports;
+
   let convertedWsol = 0n;
-  let swapLegBelowDust = false;
-  if (memecoinOut > 0n) {
+  if (!swapLegBelowDust) {
     if (route.quoteInAmount === 0n || route.quoteOutLamports === 0n) {
       return reject("route-failure", "route quote is empty — no executable conversion");
     }
@@ -207,12 +242,6 @@ export function estimateSalvageEconomics(opts: {
       );
     }
     convertedWsol = (memecoinOut * route.quoteOutLamports) / route.quoteInAmount;
-  }
-  if (convertedWsol < config.jupiterDustThresholdLamports) {
-    // Below dust the ON-CHAIN leg is skipped and the memecoin is
-    // retained as dust (D6) — NOT part of distributed proceeds.
-    swapLegBelowDust = true;
-    convertedWsol = 0n;
   }
 
   // 4. Gross proceeds + the LIVE salvor share.
@@ -232,13 +261,31 @@ export function estimateSalvageEconomics(opts: {
   const breakEvenGross =
     (totalCosts * BPS_DENOMINATOR + shareBps - 1n) / (shareBps === 0n ? 1n : shareBps);
 
-  // Slippage floor for the salvage tx: effective = min(config, override).
+  // Slippage floor for the salvage tx:
+  // Match on-chain salvage_pool.rs (SLIP-001/B6):
+  //   effective = min(min(config.max_slippage_bps, HARD_MAX_SLIPPAGE_BPS), override)
+  //   min_floor = floor(implied_wsol_out * (10_000 - effective) / 10_000)
+  // Double-applying slippage to a constant-product quote (which already
+  // reflects fee + price impact) drops below the on-chain floor and guarantees
+  // 7007 SlippageExceeded.
+  const cappedConfigSlippageBps = Math.min(config.maxSlippageBps, HARD_MAX_SLIPPAGE_BPS);
   const effectiveSlippageBps =
     opts.slippageBpsOverride !== undefined && opts.slippageBpsOverride !== null
-      ? Math.min(opts.slippageBpsOverride, config.maxSlippageBps)
-      : config.maxSlippageBps;
-  const minQuoteOutput =
+      ? Math.min(opts.slippageBpsOverride, cappedConfigSlippageBps)
+      : cappedConfigSlippageBps;
+  const quoteAfterSlippage =
     (convertedWsol * BigInt(BPS_DENOMINATOR - BigInt(effectiveSlippageBps))) / BPS_DENOMINATOR;
+  const onChainMinFloor = !swapLegBelowDust
+    ? (impliedWsolOut * BigInt(BPS_DENOMINATOR - BigInt(effectiveSlippageBps))) / BPS_DENOMINATOR
+    : 0n;
+  if (!swapLegBelowDust && convertedWsol < onChainMinFloor) {
+    return reject(
+      "route-failure",
+      `quoted swap output ${convertedWsol.toString()} lamports is below on-chain slippage floor ${onChainMinFloor.toString()} (${effectiveSlippageBps} bps off spot ${impliedWsolOut.toString()})`,
+    );
+  }
+  const minQuoteOutput =
+    quoteAfterSlippage >= onChainMinFloor ? quoteAfterSlippage : onChainMinFloor;
 
   const estimate: EconomicEstimate = {
     status: "ok",
