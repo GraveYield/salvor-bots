@@ -91,8 +91,9 @@ describe("estimateSalvageEconomics", () => {
     assert.equal(est.costs?.total, 170_000n);
     // break-even gross = ceil(170_000 × 10_000 / 4_000) = 425_000.
     assert.equal(est.breakEvenGrossWsolLamports, 425_000n);
-    // on-chain floor = spot 500_000_000 × (10000−300)/10000 = 485_000_000 (clamped above quoteAfterSlippage 480_150_000).
-    assert.equal(est.minQuoteOutputLamports, 485_000_000n);
+    // quoteAfterSlippage = 495_000_000 × 9700/10000 = 480_150_000, above VAULT-03 constant-product
+    // on-chain floor = 450_000_000 × 9700/10000 = 436_500_000.
+    assert.equal(est.minQuoteOutputLamports, 480_150_000n);
     assert.equal(est.effectiveSlippageBps, 300);
   });
 
@@ -107,8 +108,9 @@ describe("estimateSalvageEconomics", () => {
       minNetProfitLamports: 0n,
     });
     assert.equal(est.effectiveSlippageBps, 100);
-    // on-chain floor = spot 500_000_000 × (10000−100)/10000 = 495_000_000.
-    assert.equal(est.minQuoteOutputLamports, 495_000_000n);
+    // quoteAfterSlippage = 495_000_000 × 9900/10000 = 490_050_000, above VAULT-03 constant-product
+    // on-chain floor = 450_000_000 × 9900/10000 = 445_500_000.
+    assert.equal(est.minQuoteOutputLamports, 490_050_000n);
 
     const widened = estimateSalvageEconomics({
       pool: POOL,
@@ -296,14 +298,17 @@ describe("estimateSalvageEconomics", () => {
     assert.equal(est.status, "reject");
   });
 
-  test("clamps minQuoteOutputLamports to on-chain spot slippage floor on non-zero AMM impact", () => {
-    // 2% LP burn -> memecoinOut = 2_000_000, spot impliedWsolOut = 20_000_000 lamports.
-    // Realistic constant-product quote with ~2.2% impact = 19_560_000 lamports.
-    // Under maxSlippageBps = 500 (5%), on-chain floor = 19_000_000 lamports.
+  test("clamps minQuoteOutputLamports to on-chain constant-product slippage floor (VAULT-03)", () => {
+    // 0.2% LP burn -> memecoinOut = 2_000, post = (4_990_000_000 WSOL, 998_000 meme),
+    // cpReferenceWsolOut = 2_000 × 4_990_000_000 / 1_000_000 = 9_980_000 lamports.
+    // Realistic quote ~2% below CP = 9_780_000 lamports -> quoteAfterSlippage = 9_291_000 < floor 9_481_000.
     const pos = { salvorLpAmount: 20_000n };
     const memecoinOut = (POOL.coinReserve * pos.salvorLpAmount) / POOL.lpSupply;
-    const spotOut = (memecoinOut * POOL.pcReserve) / POOL.coinReserve;
-    const realisticOut = (spotOut * 978n) / 1000n;
+    const directWsol = (POOL.pcReserve * pos.salvorLpAmount) / POOL.lpSupply;
+    const postWsol = POOL.pcReserve - directWsol;
+    const postMem = POOL.coinReserve - memecoinOut;
+    const cpRef = (memecoinOut * postWsol) / (postMem + memecoinOut);
+    const realisticOut = (cpRef * 980n) / 1000n;
     const est = estimateSalvageEconomics({
       pool: POOL,
       route: { quoteInAmount: memecoinOut, quoteOutLamports: realisticOut },
@@ -313,16 +318,17 @@ describe("estimateSalvageEconomics", () => {
       minNetProfitLamports: 0n,
     });
     assert.equal(est.status, "ok");
-    const onChainFloor = (spotOut * 9500n) / 10_000n;
+    const onChainFloor = (cpRef * 9500n) / 10_000n;
     assert.equal(est.minQuoteOutputLamports, onChainFloor);
     assert.ok((est.minQuoteOutputLamports ?? 0n) <= realisticOut);
   });
 
-  test("rejects quote strictly below on-chain spot slippage floor", () => {
+  test("rejects quote strictly below on-chain constant-product slippage floor (VAULT-03)", () => {
     const pos = { salvorLpAmount: 20_000n };
     const memecoinOut = (POOL.coinReserve * pos.salvorLpAmount) / POOL.lpSupply;
-    const spotOut = (memecoinOut * POOL.pcReserve) / POOL.coinReserve;
-    const badOut = (spotOut * 900n) / 1000n; // 10% below spot > 5% cap
+    const directWsol = (POOL.pcReserve * pos.salvorLpAmount) / POOL.lpSupply;
+    const cpRef = (memecoinOut * (POOL.pcReserve - directWsol)) / POOL.coinReserve;
+    const badOut = (cpRef * 900n) / 1000n; // 10% below constant-product > 5% cap
     const est = estimateSalvageEconomics({
       pool: POOL,
       route: { quoteInAmount: memecoinOut, quoteOutLamports: badOut },
@@ -363,9 +369,10 @@ describe("estimateSalvageEconomics", () => {
     assert.equal(sentinel.minQuoteOutputLamports, 0n);
   });
 
-  test("exact SLIP-001 rounding boundary and post-withdraw reserve parity", () => {
+  test("exact SLIP-001 + VAULT-03 rounding boundary and post-withdraw reserve parity", () => {
     // Non-divisible reserves & bps: W=1_000_000_003, M=10_000_000, burn=9_999_999
-    // postWsol=101, postMem=1 -> post-withdraw impliedWsolOut = 9_999_999 * 101 = 1_009_999_899
+    // postWsol=101, postMem=1 -> spot impliedWsolOut = 1_009_999_899 (>= dust),
+    // while constant-product cpRef = floor(9_999_999 * 101 / (1 + 9_999_999)) = 100 lamports.
     const skewedPool = {
       ...POOL,
       coinReserve: 10_000_000n,
@@ -373,9 +380,10 @@ describe("estimateSalvageEconomics", () => {
       lpSupply: 10_000_000n,
     };
     const pos = { salvorLpAmount: 9_999_999n };
-    const implied = 9_999_999n * 101n;
+    const cpRef = (9_999_999n * 101n) / (1n + 9_999_999n);
+    assert.equal(cpRef, 100n);
     const cap = 333;
-    const exactFloor = (implied * (10_000n - BigInt(cap))) / 10_000n;
+    const exactFloor = (cpRef * (10_000n - BigInt(cap))) / 10_000n;
     const okAtFloor = estimateSalvageEconomics({
       pool: skewedPool,
       route: { quoteInAmount: 9_999_999n, quoteOutLamports: exactFloor },
@@ -410,7 +418,8 @@ describe("estimateSalvageEconomics", () => {
     });
     assert.equal(clamped.status, "ok");
     assert.equal(clamped.effectiveSlippageBps, 1_000);
-    assert.equal(clamped.minQuoteOutputLamports, 450_000_000n);
+    // quoteAfterSlippage = 495_000_000 × 9000/10000 = 445_500_000, above VAULT-03 floor 405_000_000.
+    assert.equal(clamped.minQuoteOutputLamports, 445_500_000n);
 
     for (const bad of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
       assert.throws(
@@ -439,6 +448,112 @@ describe("estimateSalvageEconomics", () => {
         }),
       RangeError,
     );
+  });
+
+  test("VAULT-03: high-impact 50% LP burn uses constant-product floor, not linear spot", () => {
+    // Mirrors salvage_pool.rs `vault03_constant_product_floor_accounts_for_amm_price_impact`:
+    // 20 SOL / 2_000_000 memecoin pool, 50% burn -> post = (10 SOL, 1_000_000), memecoinOut = 1_000_000.
+    // Spot impliedWsolOut = 10 SOL; constant-product cpRef = 5 SOL.
+    const bigPool = {
+      ...POOL,
+      coinReserve: 2_000_000n,
+      pcReserve: 20_000_000_000n,
+      lpSupply: 2_000_000n,
+    };
+    const halfBurn = { salvorLpAmount: 1_000_000n };
+    // Realistic AMM quote = 4.95 SOL (1% below CP, >50% below spot) must pass under 300 bps cap.
+    const ok = estimateSalvageEconomics({
+      pool: bigPool,
+      route: { quoteInAmount: 1_000_000n, quoteOutLamports: 4_950_000_000n },
+      position: halfBurn,
+      config: { ...CONFIG, maxSlippageBps: 300 },
+      costs: COSTS_ZERO,
+      minNetProfitLamports: 0n,
+    });
+    assert.equal(ok.status, "ok");
+    // cpFloor = 5 SOL × 9700/10000 = 4_850_000_000; quoteAfterSlippage = 4_801_500_000 -> clamped to cpFloor.
+    assert.equal(ok.minQuoteOutputLamports, 4_850_000_000n);
+
+    // 1 lamport below cpFloor must reject with route-failure.
+    const belowFloor = estimateSalvageEconomics({
+      pool: bigPool,
+      route: { quoteInAmount: 1_000_000n, quoteOutLamports: 4_849_999_999n },
+      position: halfBurn,
+      config: { ...CONFIG, maxSlippageBps: 300 },
+      costs: COSTS_ZERO,
+      minNetProfitLamports: 0n,
+    });
+    assert.equal(belowFloor.status, "reject");
+    assert.equal(belowFloor.failureClass, "route-failure");
+  });
+
+  test("VAULT-03: 100% LP withdrawal falls back to pre-withdraw reserves for constant-product floor", () => {
+    // Mirrors salvage_pool.rs `cp_100pct`: 10 SOL / 1_000_000 meme, 100% burn -> post = (0, 0),
+    // fallback pre = (10 SOL, 1_000_000) -> cpRef = 5 SOL, floor @ 300 bps = 4_850_000_000.
+    const fullPool = {
+      ...POOL,
+      coinReserve: 1_000_000n,
+      pcReserve: 10_000_000_000n,
+      lpSupply: 1_000_000n,
+    };
+    const fullBurn = { salvorLpAmount: 1_000_000n };
+    const atFloor = estimateSalvageEconomics({
+      pool: fullPool,
+      route: { quoteInAmount: 1_000_000n, quoteOutLamports: 4_850_000_000n },
+      position: fullBurn,
+      config: { ...CONFIG, maxSlippageBps: 300 },
+      costs: COSTS_ZERO,
+      minNetProfitLamports: 0n,
+    });
+    assert.equal(atFloor.status, "ok");
+    assert.equal(atFloor.minQuoteOutputLamports, 4_850_000_000n);
+
+    const belowFloor = estimateSalvageEconomics({
+      pool: fullPool,
+      route: { quoteInAmount: 1_000_000n, quoteOutLamports: 4_849_999_999n },
+      position: fullBurn,
+      config: { ...CONFIG, maxSlippageBps: 300 },
+      costs: COSTS_ZERO,
+      minNetProfitLamports: 0n,
+    });
+    assert.equal(belowFloor.status, "reject");
+    assert.equal(belowFloor.failureClass, "route-failure");
+  });
+
+  test("VAULT-03: dust gate still uses spot impliedWsolOut while slippage floor uses constant-product", () => {
+    // 50% burn on 1_600_000 lamport WSOL / 2_000_000 meme pool:
+    // post = (800_000 WSOL, 1_000_000 meme), memecoinOut = 1_000_000.
+    // spot impliedWsolOut = 800_000 (>= 666_666 dust -> swap runs!),
+    // while constant-product cpRef = 400_000 (< 666_666 dust), floor @ 300 bps = 388_000.
+    const borderPool = {
+      ...POOL,
+      coinReserve: 2_000_000n,
+      pcReserve: 1_600_000n,
+      lpSupply: 2_000_000n,
+    };
+    const halfBurn = { salvorLpAmount: 1_000_000n };
+    const ok = estimateSalvageEconomics({
+      pool: borderPool,
+      route: { quoteInAmount: 1_000_000n, quoteOutLamports: 388_000n },
+      position: halfBurn,
+      config: CONFIG,
+      costs: COSTS_ZERO,
+      minNetProfitLamports: 0n,
+    });
+    assert.equal(ok.status, "ok");
+    assert.equal(ok.swapLegBelowDust, false);
+    assert.equal(ok.minQuoteOutputLamports, 388_000n);
+
+    const below = estimateSalvageEconomics({
+      pool: borderPool,
+      route: { quoteInAmount: 1_000_000n, quoteOutLamports: 387_999n },
+      position: halfBurn,
+      config: CONFIG,
+      costs: COSTS_ZERO,
+      minNetProfitLamports: 0n,
+    });
+    assert.equal(below.status, "reject");
+    assert.equal(below.failureClass, "route-failure");
   });
 });
 
