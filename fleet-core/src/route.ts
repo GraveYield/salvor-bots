@@ -221,13 +221,10 @@ export class JupiterV6RouteAdapter implements RouteAdapter {
         "swapInstruction.data is not valid non-empty base64",
       );
     }
-    if (
-      ix.programId !== undefined &&
-      ix.programId !== "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4"
-    ) {
+    if (ix.programId !== "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4") {
       throw new RouteError(
         "malformed-response",
-        `swapInstruction.programId is not Jupiter v6 (${ix.programId})`,
+        `swapInstruction.programId is missing or not Jupiter v6 (${String(ix.programId)})`,
       );
     }
     const routeData = Uint8Array.from(Buffer.from(ix.data, "base64"));
@@ -257,9 +254,31 @@ export class JupiterV6RouteAdapter implements RouteAdapter {
         "swapInstruction.accounts contains invalid account meta",
       );
     }
-    const alts = Array.isArray(swapBody.addressLookupTableAddresses)
-      ? swapBody.addressLookupTableAddresses.filter((x): x is string => typeof x === "string")
-      : undefined;
+    let alts: string[] | undefined;
+    if (swapBody.addressLookupTableAddresses !== undefined) {
+      if (!Array.isArray(swapBody.addressLookupTableAddresses)) {
+        throw new RouteError(
+          "malformed-response",
+          "addressLookupTableAddresses must be an array of base58 public keys",
+        );
+      }
+      alts = swapBody.addressLookupTableAddresses.map((x) => {
+        if (typeof x !== "string") {
+          throw new RouteError(
+            "malformed-response",
+            "addressLookupTableAddresses contains non-string entry",
+          );
+        }
+        try {
+          return new PublicKey(x).toBase58();
+        } catch {
+          throw new RouteError(
+            "malformed-response",
+            `addressLookupTableAddresses contains invalid pubkey (${x})`,
+          );
+        }
+      });
+    }
     return {
       inputMint: req.inputMint.toBase58(),
       outputMint: req.outputMint.toBase58(),

@@ -58,6 +58,8 @@ describe("loadScoutConfig", () => {
     const cfg = loadScoutConfig({
       RPC_URL: "https://api.mainnet-beta.solana.com",
       CLUSTER: "mainnet-beta",
+      SCANNER_PROGRAM_ID: "EFJpKtWx5gDnc4Hh6GEEgPLUrPh377E4Nfic8jsJAQJL",
+      VAULT_PROGRAM_ID: "7VxUGJNgi1bZ8x4rTtLBNdgLs9sCLmUTpVE3on1nshya",
       MIN_TVL_LAMPORTS: "1000000000",
       INACTIVITY_SECONDS: "7776000",
       PRICE_COLLAPSE_BPS: "9000",

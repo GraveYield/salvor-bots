@@ -56,6 +56,7 @@ describe("JupiterV6RouteAdapter (mocked fetch)", () => {
   const quoteBody = { inAmount: "1000000", outAmount: "4000000000", slippageBps: 300 };
   const swapBody = {
     swapInstruction: {
+      programId: "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4",
       data: Buffer.from([1, 2, 3, 4]).toString("base64"),
       accounts: [
         { pubkey: VAULT_AUTH.toBase58(), isSigner: false, isWritable: true },
