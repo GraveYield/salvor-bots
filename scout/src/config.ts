@@ -124,17 +124,33 @@ export function resolveDryRun(
  * `process.env`). Throws on values that would silently mis-run the bot.
  */
 export function loadScoutConfig(env: NodeJS.ProcessEnv = process.env): ScoutConfig {
-  const rpcUrl = env.RPC_URL ?? "https://api.devnet.solana.com";
-  const clusterEnv = env.CLUSTER ?? "devnet";
-  const cluster: ScoutConfig["cluster"] =
-    clusterEnv === "mainnet-beta"
-      ? "mainnet-beta"
-      : clusterEnv === "localnet"
-        ? "localnet"
-        : clusterEnv === "local-mainnet-fork"
-          ? "local-mainnet-fork"
-          : "devnet";
+  const clusterEnv = (env.CLUSTER ?? "devnet").trim();
+  let cluster: ScoutConfig["cluster"];
+  if (
+    clusterEnv === "devnet" ||
+    clusterEnv === "mainnet-beta" ||
+    clusterEnv === "localnet" ||
+    clusterEnv === "local-mainnet-fork"
+  ) {
+    cluster = clusterEnv;
+  } else {
+    throw new Error(
+      `Unsupported CLUSTER "${clusterEnv}" — expected devnet, mainnet-beta, localnet, or local-mainnet-fork`,
+    );
+  }
 
+  if (cluster === "mainnet-beta") {
+    if (!env.RPC_URL?.trim()) {
+      throw new Error("CLUSTER=mainnet-beta requires explicit RPC_URL (refusing devnet fallback)");
+    }
+    if (!env.SCANNER_PROGRAM_ID?.trim() || !env.VAULT_PROGRAM_ID?.trim()) {
+      throw new Error(
+        "CLUSTER=mainnet-beta requires explicit SCANNER_PROGRAM_ID and VAULT_PROGRAM_ID (refusing devnet fallback)",
+      );
+    }
+  }
+
+  const rpcUrl = env.RPC_URL ?? "https://api.devnet.solana.com";
   const scannerProgramId = env.SCANNER_PROGRAM_ID
     ? new PublicKey(env.SCANNER_PROGRAM_ID)
     : new PublicKey(DEVNET_SCANNER_PROGRAM_ID);

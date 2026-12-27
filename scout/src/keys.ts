@@ -96,7 +96,7 @@ export async function loadSalvorKeypair(raw: string, what = "SALVOR_KEYPAIR"): P
       `${what}: not valid base58 key material and could not read as a keypair file (len=${raw.length}${code ? `, code=${code}` : ""})`,
     );
   }
-  if (!Array.isArray(parsed) || !parsed.every((n) => typeof n === "number")) {
+  if (!Array.isArray(parsed) || !parsed.every((n) => typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= 255)) {
     throw new Error(`${what}: keypair file must contain a JSON array of numbers`);
   }
   return keypairFromBytes(new Uint8Array(parsed as number[]), what);
