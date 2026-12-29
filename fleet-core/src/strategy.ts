@@ -230,6 +230,30 @@ export class StrategyExecutor {
     }
     this.emit("lease-acquired", identityKey, { expiresAtMs: lease.expiresAtMs });
 
+    let leaseLost = false;
+    let leaseRenewInFlight = false;
+    const renewIntervalMs = Math.max(1_000, Math.floor(this.policy.leaseTtlMs / 3));
+    const renewTimer = setInterval(() => {
+      if (leaseLost || leaseRenewInFlight) return;
+      leaseRenewInFlight = true;
+      this.store
+        .renewLease(identityKey, this.policy.botId, this.policy.leaseTtlMs)
+        .then((renewed) => {
+          if (!renewed) {
+            leaseLost = true;
+            this.emit("lease-denied", identityKey, { holder: "lost-during-execution" });
+          }
+        })
+        .catch(() => {
+          leaseLost = true;
+          this.emit("lease-denied", identityKey, { holder: "renew-error" });
+        })
+        .finally(() => {
+          leaseRenewInFlight = false;
+        });
+    }, renewIntervalMs);
+    renewTimer.unref?.();
+
     try {
       // 4. Prepare via the SHARED pipeline.
       walker.to("revalidating");
@@ -349,11 +373,28 @@ export class StrategyExecutor {
         };
       }
 
+      if (leaseLost) {
+        walker.to("failed-terminal");
+        await this.persist(identityKey, walker, null);
+        return {
+          identityKey,
+          admitted: true,
+          state: walker.state,
+          ok: false,
+          failureClass: "lease-conflict",
+          reason: "lease lost prior to submission — aborting",
+        };
+      }
+
       walker.to("submitting");
       const signer = this.signer!;
       let submitted: PipelineOutcome | null = null;
       let lastError: string | null = null;
       for (let attempt = 1; attempt <= this.policy.maxSubmitAttempts; attempt++) {
+        if (leaseLost) {
+          lastError = "lease lost during submission retries";
+          break;
+        }
         try {
           submitted = await this.pipeline.submit({
             prepared: prepared.prepared!,
@@ -407,6 +448,7 @@ export class StrategyExecutor {
       if (submitted.signature !== undefined) done.signature = submitted.signature;
       return done;
     } finally {
+      clearInterval(renewTimer);
       await this.store.releaseLease(identityKey, this.policy.botId).catch(() => {});
     }
   }

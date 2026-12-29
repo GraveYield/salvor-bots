@@ -279,12 +279,32 @@ export class JupiterV6RouteAdapter implements RouteAdapter {
         }
       });
     }
+    const inAmount = BigInt(quoteBody.inAmount);
+    if (inAmount !== req.amount) {
+      throw new RouteError(
+        "malformed-response",
+        `route quote inAmount ${inAmount} does not match requested ${req.amount}`,
+      );
+    }
+    const quotedSlippageBps =
+      quoteBody.slippageBps === undefined ? req.slippageBps : quoteBody.slippageBps;
+    if (
+      typeof quotedSlippageBps !== "number" ||
+      !Number.isInteger(quotedSlippageBps) ||
+      quotedSlippageBps < 0 ||
+      quotedSlippageBps > req.slippageBps
+    ) {
+      throw new RouteError(
+        "malformed-response",
+        `route quote slippageBps (${String(quoteBody.slippageBps)}) exceeds requested ceiling ${req.slippageBps} or is invalid`,
+      );
+    }
     return {
       inputMint: req.inputMint.toBase58(),
       outputMint: req.outputMint.toBase58(),
-      inAmount: BigInt(quoteBody.inAmount),
+      inAmount,
       outAmount: BigInt(quoteBody.outAmount),
-      slippageBps: quoteBody.slippageBps ?? req.slippageBps,
+      slippageBps: quotedSlippageBps,
       routeData,
       routeAccounts,
       quotedAtMs: Date.now(),

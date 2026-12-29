@@ -289,7 +289,9 @@ export class FleetMonitor {
 
     // Cert expiry tracking from any event that carries it.
     const certExpires = (event.data as { certExpiresAt?: string } | undefined)?.certExpiresAt;
-    if (typeof certExpires === "string") this.certExpiries.set(event.identityKey, certExpires);
+    if (typeof certExpires === "string" && /^\d+$/.test(certExpires)) {
+      this.certExpiries.set(event.identityKey, certExpires);
+    }
     obs.certExpiresAt = this.certExpiries.get(event.identityKey) ?? null;
 
     this.emit("monitor-observation", { observed: event.type, bot: event.botId }, event.identityKey);
@@ -364,8 +366,14 @@ export class FleetMonitor {
         });
       }
       // Cert expiry tracking.
-      if (obs.certExpiresAt) {
-        const expiresAtSec = BigInt(obs.certExpiresAt);
+      if (obs.certExpiresAt && /^\d+$/.test(obs.certExpiresAt)) {
+        let expiresAtSec: bigint | null = null;
+        try {
+          expiresAtSec = BigInt(obs.certExpiresAt);
+        } catch {
+          expiresAtSec = null;
+        }
+        if (expiresAtSec === null) continue;
         const nowSec = BigInt(Math.floor(now / 1000));
         const remaining = expiresAtSec - nowSec;
         if (remaining <= 0n) {
@@ -509,7 +517,43 @@ export class FleetMonitor {
         receipt: null,
       };
     }
-    const receipt = decodeSalvageReceipt(info.data);
+    if (info.owner && !info.owner.equals(this.client.graveVaultProgramId)) {
+      this.emit(
+        "monitor-mismatch",
+        { status: "receipt-anomaly", signature, bot, reason: "unexpected-owner" },
+        identityKey,
+      );
+      return {
+        identityKey,
+        poolAddress,
+        bot,
+        signature,
+        status: "receipt-anomaly",
+        detail: {
+          error: `SalvageReceipt owner ${info.owner.toBase58()} != GraveVault ${this.client.graveVaultProgramId.toBase58()}`,
+        },
+        receipt: null,
+      };
+    }
+    let receipt: ReturnType<typeof decodeSalvageReceipt>;
+    try {
+      receipt = decodeSalvageReceipt(info.data);
+    } catch (err) {
+      this.emit(
+        "monitor-mismatch",
+        { status: "receipt-anomaly", signature, bot, reason: "decode-failed" },
+        identityKey,
+      );
+      return {
+        identityKey,
+        poolAddress,
+        bot,
+        signature,
+        status: "receipt-anomaly",
+        detail: { error: `decodeSalvageReceipt failed: ${String(err)}` },
+        receipt: null,
+      };
+    }
     const sum =
       receipt.lpHolderAmountLamports +
       receipt.salvorAmountLamports +
@@ -522,11 +566,14 @@ export class FleetMonitor {
         shareMatches(receipt.salvorAmountLamports, receipt.totalProceedsLamports, 4_000) &&
         shareMatches(receipt.protocolAmountLamports, receipt.totalProceedsLamports, 2_000));
 
-    // Compare against what the executor REPORTED.
+    // Compare all 4 payout fields against what the executor REPORTED.
     const reportedOk =
       !obs?.reportedReceipt ||
       (obs.reportedReceipt.totalProceedsLamports === receipt.totalProceedsLamports.toString(10) &&
-        obs.reportedReceipt.salvorAmountLamports === receipt.salvorAmountLamports.toString(10));
+        obs.reportedReceipt.salvorAmountLamports === receipt.salvorAmountLamports.toString(10) &&
+        obs.reportedReceipt.lpHolderAmountLamports ===
+          receipt.lpHolderAmountLamports.toString(10) &&
+        obs.reportedReceipt.protocolAmountLamports === receipt.protocolAmountLamports.toString(10));
 
     const status: Reconciliation["status"] =
       sumsOk && sharesOk && reportedOk ? "receipt-verified" : "receipt-anomaly";
