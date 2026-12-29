@@ -193,9 +193,11 @@ export async function main(argv: readonly string[]): Promise<number> {
   }
 }
 
+const MAX_TIMER_MS = 2_147_483_647;
+
 function positiveInt(raw: string | undefined, fallback: number): number {
   if (raw === undefined || raw === "") return fallback;
   const value = Number.parseInt(raw, 10);
   if (!Number.isFinite(value) || value <= 0) return fallback;
-  return value;
+  return Math.min(value, MAX_TIMER_MS);
 }

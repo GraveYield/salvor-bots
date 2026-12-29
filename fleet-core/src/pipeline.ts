@@ -112,7 +112,23 @@ export const defaultTxSender: TxSender = async (connection, tx, signers) => {
   if (tx instanceof VersionedTransaction) {
     tx.sign(signers);
     const sig = await connection.sendRawTransaction(tx.serialize());
-    await connection.confirmTransaction(sig);
+    let confirmRes: { value?: { err?: unknown } | null } | undefined;
+    if (typeof connection.getLatestBlockhash === "function") {
+      const latest = await connection.getLatestBlockhash("confirmed");
+      confirmRes = await connection.confirmTransaction(
+        {
+          signature: sig,
+          blockhash: latest.blockhash,
+          lastValidBlockHeight: latest.lastValidBlockHeight,
+        },
+        "confirmed",
+      );
+    } else {
+      confirmRes = await connection.confirmTransaction(sig);
+    }
+    if (confirmRes?.value?.err != null) {
+      throw new Error(`transaction ${sig} failed on-chain: ${JSON.stringify(confirmRes.value.err)}`);
+    }
     return sig;
   }
   const { sendAndConfirmTransaction } = await import("@solana/web3.js");
@@ -642,6 +658,9 @@ export class ExecutionPipeline {
       inputMint: rv.memecoinMint,
       outputMint: WSOL_MINT,
       expectedOutLamports: estimate.minQuoteOutputLamports ?? 0n,
+      ...(estimate.effectiveSlippageBps !== undefined
+        ? { maxSlippageBps: estimate.effectiveSlippageBps }
+        : {}),
       vaultAuthority: vaultAuth,
       vaultWsolAta,
       forbiddenAccounts,
@@ -1212,6 +1231,10 @@ export function validateRouteForSalvage(
     inputMint: PublicKey;
     outputMint: PublicKey;
     expectedOutLamports: bigint;
+    /** Optional effective slippage ceiling (bps) enforced against quote.slippageBps. */
+    maxSlippageBps?: number;
+    /** Optional expected input amount (base units) enforced against quote.inAmount. */
+    expectedInAmount?: bigint;
     vaultAuthority: PublicKey;
     vaultWsolAta: PublicKey;
     /** Optional vault custody/state accounts forbidden in route accounts (Phase 3 N1). */
@@ -1225,6 +1248,15 @@ export function validateRouteForSalvage(
   }
   if (quote.outputMint !== expect.outputMint.toBase58()) {
     return `route output mint ${quote.outputMint} != WSOL ${expect.outputMint.toBase58()}`;
+  }
+  if (!Number.isInteger(quote.slippageBps) || quote.slippageBps < 0) {
+    return `route slippage bps ${String(quote.slippageBps)} is not a non-negative integer`;
+  }
+  if (expect.maxSlippageBps !== undefined && quote.slippageBps > expect.maxSlippageBps) {
+    return `route slippage bps ${quote.slippageBps} exceeds max ${expect.maxSlippageBps}`;
+  }
+  if (expect.expectedInAmount !== undefined && quote.inAmount !== expect.expectedInAmount) {
+    return `route input amount ${quote.inAmount} != expected ${expect.expectedInAmount}`;
   }
   if (quote.routeData.length === 0) {
     return "route instruction data is empty";

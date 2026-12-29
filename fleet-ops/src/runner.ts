@@ -63,6 +63,8 @@ export interface FleetRunnerOptions {
 export class FleetRunner {
   private scoutTimer: NodeJS.Timeout | null = null;
   private monitorTimer: NodeJS.Timeout | null = null;
+  private scoutInFlight = false;
+  private monitorInFlight = false;
 
   constructor(private readonly opts: FleetRunnerOptions) {
     this.opts.health.register("scout", 3 * (opts.scoutPollMs ?? 5 * 60 * 1000));
@@ -151,18 +153,28 @@ export class FleetRunner {
     if (this.scoutTimer || this.monitorTimer) return () => this.stop();
     this.scoutTimer = setInterval(
       () => {
-        this.runScoutCycle().catch(() => {
-          // runScoutCycle already heartbeated + alerted; the loop must survive.
-        });
+        if (this.scoutInFlight) return;
+        this.scoutInFlight = true;
+        this.runScoutCycle()
+          .catch(() => {
+            // runScoutCycle already heartbeated + alerted; the loop must survive.
+          })
+          .finally(() => {
+            this.scoutInFlight = false;
+          });
       },
       this.opts.scoutPollMs ?? 5 * 60 * 1000,
     );
     this.monitorTimer = setInterval(
       () => {
+        if (this.monitorInFlight) return;
+        this.monitorInFlight = true;
         try {
           this.runMonitorSweep();
         } catch {
           // diagnose() is in-memory; a throw here is a wiring bug. Survive anyway.
+        } finally {
+          this.monitorInFlight = false;
         }
       },
       this.opts.monitorPollMs ?? 60 * 1000,

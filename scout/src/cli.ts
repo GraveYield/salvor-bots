@@ -23,7 +23,13 @@ async function main(): Promise<void> {
       data: {
         message: "graveyield-scout starting",
         cluster: config.cluster,
-        rpc: config.rpcUrl,
+        rpc: (() => {
+          try {
+            return new URL(config.rpcUrl).origin;
+          } catch {
+            return "[REDACTED_URL]";
+          }
+        })(),
         scanner: config.scannerProgramId.toBase58(),
         vault: config.vaultProgramId.toBase58(),
         dryRun: config.dryRun,
