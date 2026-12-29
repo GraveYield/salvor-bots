@@ -21,10 +21,7 @@ describe("salvor-bots fleet-core security audit regressions", () => {
       }),
       confirmTransaction: async () => ({ value: { err: { InstructionError: [0, "Custom"] } } }),
     };
-    await assert.rejects(
-      () => defaultTxSender(fakeConn as never, vtx, [payer]),
-      /failed on-chain/,
-    );
+    await assert.rejects(() => defaultTxSender(fakeConn as never, vtx, [payer]), /failed on-chain/);
   });
 
   it("GY-MED-06: validateRouteForSalvage rejects loosened slippageBps and mismatched inAmount", async () => {

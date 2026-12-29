@@ -374,7 +374,7 @@ export class StrategyExecutor {
       }
 
       if (leaseLost) {
-        walker.to("lease-waiting");
+        walker.to("failed-terminal");
         await this.persist(identityKey, walker, null);
         return {
           identityKey,

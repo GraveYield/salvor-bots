@@ -118,7 +118,7 @@ export const defaultTxSender: TxSender = async (connection, tx, signers) => {
       confirmRes = await connection.confirmTransaction(
         {
           signature: sig,
-          blockhash: latest.blockhash,
+          blockhash: tx.message.recentBlockhash || latest.blockhash,
           lastValidBlockHeight: latest.lastValidBlockHeight,
         },
         "confirmed",
@@ -127,7 +127,9 @@ export const defaultTxSender: TxSender = async (connection, tx, signers) => {
       confirmRes = await connection.confirmTransaction(sig);
     }
     if (confirmRes?.value?.err != null) {
-      throw new Error(`transaction ${sig} failed on-chain: ${JSON.stringify(confirmRes.value.err)}`);
+      throw new Error(
+        `transaction ${sig} failed on-chain: ${JSON.stringify(confirmRes.value.err)}`,
+      );
     }
     return sig;
   }

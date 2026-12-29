@@ -571,7 +571,8 @@ export class FleetMonitor {
       !obs?.reportedReceipt ||
       (obs.reportedReceipt.totalProceedsLamports === receipt.totalProceedsLamports.toString(10) &&
         obs.reportedReceipt.salvorAmountLamports === receipt.salvorAmountLamports.toString(10) &&
-        obs.reportedReceipt.lpHolderAmountLamports === receipt.lpHolderAmountLamports.toString(10) &&
+        obs.reportedReceipt.lpHolderAmountLamports ===
+          receipt.lpHolderAmountLamports.toString(10) &&
         obs.reportedReceipt.protocolAmountLamports === receipt.protocolAmountLamports.toString(10));
 
     const status: Reconciliation["status"] =
